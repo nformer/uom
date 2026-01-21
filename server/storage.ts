@@ -5,14 +5,20 @@ import {
   offerings, offeringVersions, auditEvents, charges, chargeLineItems, adjustments, refunds, bookings,
   memberships, creditBalances, creditRedemptions, paymentAttempts,
   leads, leadTasks, consentEntries, notificationEvents, delegations,
+  classSchedules, sessionInstances, attendanceRecords, staffAvailability, waitlistEntries,
+  policyPacks, policyRules, policyAttachments, policyOutcomes, policyExceptions,
   type Tenant, type BusinessEntity, type Location, type User, type Category, type TaxCategory, type RevenueCategory,
   type Offering, type OfferingVersion, type AuditEvent, type Charge, type ChargeLineItem, type Adjustment, type Refund, type Booking,
   type Membership, type CreditBalance, type CreditRedemption, type PaymentAttempt,
   type Lead, type LeadTask, type ConsentEntry, type NotificationEvent, type Delegation,
+  type ClassSchedule, type SessionInstance, type AttendanceRecord, type StaffAvailability, type WaitlistEntry,
+  type PolicyPack, type PolicyRule, type PolicyAttachment, type PolicyOutcome, type PolicyException,
   type InsertTenant, type InsertBusinessEntity, type InsertLocation, type InsertUser, type InsertCategory, type InsertTaxCategory, type InsertRevenueCategory,
   type InsertOffering, type InsertOfferingVersion, type InsertAuditEvent, type InsertCharge, type InsertChargeLineItem, type InsertAdjustment, type InsertRefund, type InsertBooking,
   type InsertMembership, type InsertCreditBalance, type InsertCreditRedemption, type InsertPaymentAttempt,
-  type InsertLead, type InsertLeadTask, type InsertConsentEntry, type InsertNotificationEvent, type InsertDelegation
+  type InsertLead, type InsertLeadTask, type InsertConsentEntry, type InsertNotificationEvent, type InsertDelegation,
+  type InsertClassSchedule, type InsertSessionInstance, type InsertAttendanceRecord, type InsertStaffAvailability, type InsertWaitlistEntry,
+  type InsertPolicyPack, type InsertPolicyRule, type InsertPolicyAttachment, type InsertPolicyOutcome, type InsertPolicyException
 } from "@shared/schema";
 
 export interface IStorage {
@@ -156,6 +162,64 @@ export interface IStorage {
   getBooking(id: string): Promise<Booking | undefined>;
   updateBooking(id: string, data: Partial<InsertBooking>): Promise<Booking | undefined>;
   getBookingsByCustomer(tenantId: string, customerEmail: string): Promise<Booking[]>;
+
+  // Epic D: Class Schedules (FRD-D-REQ-001)
+  getClassSchedules(tenantId: string, locationId?: string): Promise<ClassSchedule[]>;
+  getClassSchedule(id: string): Promise<ClassSchedule | undefined>;
+  createClassSchedule(data: InsertClassSchedule): Promise<ClassSchedule>;
+  updateClassSchedule(id: string, data: Partial<InsertClassSchedule>): Promise<ClassSchedule | undefined>;
+
+  // Epic D: Session Instances
+  getSessionInstances(tenantId: string, scheduleId?: string, startDate?: Date, endDate?: Date): Promise<SessionInstance[]>;
+  getSessionInstance(id: string): Promise<SessionInstance | undefined>;
+  createSessionInstance(data: InsertSessionInstance): Promise<SessionInstance>;
+  updateSessionInstance(id: string, data: Partial<InsertSessionInstance>): Promise<SessionInstance | undefined>;
+
+  // Epic D: Attendance Records (ED-REQ-004)
+  getAttendanceRecords(sessionInstanceId: string): Promise<AttendanceRecord[]>;
+  getAttendanceRecord(id: string): Promise<AttendanceRecord | undefined>;
+  createAttendanceRecord(data: InsertAttendanceRecord): Promise<AttendanceRecord>;
+  updateAttendanceRecord(id: string, data: Partial<InsertAttendanceRecord>): Promise<AttendanceRecord | undefined>;
+
+  // Epic D: Staff Availability (ED-REQ-007)
+  getStaffAvailability(tenantId: string, userId?: string): Promise<StaffAvailability[]>;
+  createStaffAvailability(data: InsertStaffAvailability): Promise<StaffAvailability>;
+  updateStaffAvailability(id: string, data: Partial<InsertStaffAvailability>): Promise<StaffAvailability | undefined>;
+  deleteStaffAvailability(id: string): Promise<void>;
+
+  // Epic D: Waitlist Entries (ED-REQ-005)
+  getWaitlistEntries(sessionInstanceId: string): Promise<WaitlistEntry[]>;
+  createWaitlistEntry(data: InsertWaitlistEntry): Promise<WaitlistEntry>;
+  updateWaitlistEntry(id: string, data: Partial<InsertWaitlistEntry>): Promise<WaitlistEntry | undefined>;
+
+  // Epic D: Policy Packs (FRD-D-REQ-003)
+  getPolicyPacks(tenantId: string): Promise<PolicyPack[]>;
+  getPolicyPack(id: string): Promise<PolicyPack | undefined>;
+  createPolicyPack(data: InsertPolicyPack): Promise<PolicyPack>;
+  updatePolicyPack(id: string, data: Partial<InsertPolicyPack>): Promise<PolicyPack | undefined>;
+
+  // Epic D: Policy Rules
+  getPolicyRules(policyPackId: string): Promise<PolicyRule[]>;
+  createPolicyRule(data: InsertPolicyRule): Promise<PolicyRule>;
+  updatePolicyRule(id: string, data: Partial<InsertPolicyRule>): Promise<PolicyRule | undefined>;
+  deletePolicyRule(id: string): Promise<void>;
+
+  // Epic D: Policy Attachments
+  getPolicyAttachments(tenantId: string, scopeType?: string, scopeId?: string): Promise<PolicyAttachment[]>;
+  createPolicyAttachment(data: InsertPolicyAttachment): Promise<PolicyAttachment>;
+  updatePolicyAttachment(id: string, data: Partial<InsertPolicyAttachment>): Promise<PolicyAttachment | undefined>;
+  deletePolicyAttachment(id: string): Promise<void>;
+
+  // Epic D: Policy Outcomes (FRD-D-REQ-004)
+  getPolicyOutcomes(tenantId: string, bookingId?: string): Promise<PolicyOutcome[]>;
+  createPolicyOutcome(data: InsertPolicyOutcome): Promise<PolicyOutcome>;
+  updatePolicyOutcome(id: string, data: Partial<InsertPolicyOutcome>): Promise<PolicyOutcome | undefined>;
+
+  // Epic D: Policy Exceptions (FRD-D-REQ-005)
+  getPolicyExceptions(tenantId: string): Promise<PolicyException[]>;
+  getPolicyException(id: string): Promise<PolicyException | undefined>;
+  createPolicyException(data: InsertPolicyException): Promise<PolicyException>;
+  updatePolicyException(id: string, data: Partial<InsertPolicyException>): Promise<PolicyException | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -610,6 +674,209 @@ export class DatabaseStorage implements IStorage {
 
   async getBookingsByCustomer(tenantId: string, customerEmail: string): Promise<Booking[]> {
     return db.select().from(bookings).where(and(eq(bookings.tenantId, tenantId), eq(bookings.customerEmail, customerEmail))).orderBy(desc(bookings.scheduledAt));
+  }
+
+  // Epic D: Class Schedules (FRD-D-REQ-001)
+  async getClassSchedules(tenantId: string, locationId?: string): Promise<ClassSchedule[]> {
+    if (locationId) {
+      return db.select().from(classSchedules).where(and(eq(classSchedules.tenantId, tenantId), eq(classSchedules.locationId, locationId)));
+    }
+    return db.select().from(classSchedules).where(eq(classSchedules.tenantId, tenantId));
+  }
+
+  async getClassSchedule(id: string): Promise<ClassSchedule | undefined> {
+    const [schedule] = await db.select().from(classSchedules).where(eq(classSchedules.id, id));
+    return schedule;
+  }
+
+  async createClassSchedule(data: InsertClassSchedule): Promise<ClassSchedule> {
+    const [schedule] = await db.insert(classSchedules).values(data).returning();
+    return schedule;
+  }
+
+  async updateClassSchedule(id: string, data: Partial<InsertClassSchedule>): Promise<ClassSchedule | undefined> {
+    const [schedule] = await db.update(classSchedules).set({ ...data, updatedAt: new Date() }).where(eq(classSchedules.id, id)).returning();
+    return schedule;
+  }
+
+  // Epic D: Session Instances
+  async getSessionInstances(tenantId: string, scheduleId?: string, startDate?: Date, endDate?: Date): Promise<SessionInstance[]> {
+    let conditions = [eq(sessionInstances.tenantId, tenantId)];
+    if (scheduleId) conditions.push(eq(sessionInstances.scheduleId, scheduleId));
+    if (startDate) conditions.push(gte(sessionInstances.scheduledAt, startDate));
+    if (endDate) conditions.push(lte(sessionInstances.scheduledAt, endDate));
+    return db.select().from(sessionInstances).where(and(...conditions)).orderBy(sessionInstances.scheduledAt);
+  }
+
+  async getSessionInstance(id: string): Promise<SessionInstance | undefined> {
+    const [instance] = await db.select().from(sessionInstances).where(eq(sessionInstances.id, id));
+    return instance;
+  }
+
+  async createSessionInstance(data: InsertSessionInstance): Promise<SessionInstance> {
+    const [instance] = await db.insert(sessionInstances).values(data).returning();
+    return instance;
+  }
+
+  async updateSessionInstance(id: string, data: Partial<InsertSessionInstance>): Promise<SessionInstance | undefined> {
+    const [instance] = await db.update(sessionInstances).set(data).where(eq(sessionInstances.id, id)).returning();
+    return instance;
+  }
+
+  // Epic D: Attendance Records (ED-REQ-004)
+  async getAttendanceRecords(sessionInstanceId: string): Promise<AttendanceRecord[]> {
+    return db.select().from(attendanceRecords).where(eq(attendanceRecords.sessionInstanceId, sessionInstanceId));
+  }
+
+  async getAttendanceRecord(id: string): Promise<AttendanceRecord | undefined> {
+    const [record] = await db.select().from(attendanceRecords).where(eq(attendanceRecords.id, id));
+    return record;
+  }
+
+  async createAttendanceRecord(data: InsertAttendanceRecord): Promise<AttendanceRecord> {
+    const [record] = await db.insert(attendanceRecords).values(data).returning();
+    return record;
+  }
+
+  async updateAttendanceRecord(id: string, data: Partial<InsertAttendanceRecord>): Promise<AttendanceRecord | undefined> {
+    const [record] = await db.update(attendanceRecords).set({ ...data, updatedAt: new Date() }).where(eq(attendanceRecords.id, id)).returning();
+    return record;
+  }
+
+  // Epic D: Staff Availability (ED-REQ-007)
+  async getStaffAvailability(tenantId: string, userId?: string): Promise<StaffAvailability[]> {
+    if (userId) {
+      return db.select().from(staffAvailability).where(and(eq(staffAvailability.tenantId, tenantId), eq(staffAvailability.userId, userId)));
+    }
+    return db.select().from(staffAvailability).where(eq(staffAvailability.tenantId, tenantId));
+  }
+
+  async createStaffAvailability(data: InsertStaffAvailability): Promise<StaffAvailability> {
+    const [availability] = await db.insert(staffAvailability).values(data).returning();
+    return availability;
+  }
+
+  async updateStaffAvailability(id: string, data: Partial<InsertStaffAvailability>): Promise<StaffAvailability | undefined> {
+    const [availability] = await db.update(staffAvailability).set({ ...data, updatedAt: new Date() }).where(eq(staffAvailability.id, id)).returning();
+    return availability;
+  }
+
+  async deleteStaffAvailability(id: string): Promise<void> {
+    await db.delete(staffAvailability).where(eq(staffAvailability.id, id));
+  }
+
+  // Epic D: Waitlist Entries (ED-REQ-005)
+  async getWaitlistEntries(sessionInstanceId: string): Promise<WaitlistEntry[]> {
+    return db.select().from(waitlistEntries).where(eq(waitlistEntries.sessionInstanceId, sessionInstanceId)).orderBy(waitlistEntries.position);
+  }
+
+  async createWaitlistEntry(data: InsertWaitlistEntry): Promise<WaitlistEntry> {
+    const [entry] = await db.insert(waitlistEntries).values(data).returning();
+    return entry;
+  }
+
+  async updateWaitlistEntry(id: string, data: Partial<InsertWaitlistEntry>): Promise<WaitlistEntry | undefined> {
+    const [entry] = await db.update(waitlistEntries).set(data).where(eq(waitlistEntries.id, id)).returning();
+    return entry;
+  }
+
+  // Epic D: Policy Packs (FRD-D-REQ-003)
+  async getPolicyPacks(tenantId: string): Promise<PolicyPack[]> {
+    return db.select().from(policyPacks).where(eq(policyPacks.tenantId, tenantId));
+  }
+
+  async getPolicyPack(id: string): Promise<PolicyPack | undefined> {
+    const [pack] = await db.select().from(policyPacks).where(eq(policyPacks.id, id));
+    return pack;
+  }
+
+  async createPolicyPack(data: InsertPolicyPack): Promise<PolicyPack> {
+    const [pack] = await db.insert(policyPacks).values(data).returning();
+    return pack;
+  }
+
+  async updatePolicyPack(id: string, data: Partial<InsertPolicyPack>): Promise<PolicyPack | undefined> {
+    const [pack] = await db.update(policyPacks).set({ ...data, updatedAt: new Date() }).where(eq(policyPacks.id, id)).returning();
+    return pack;
+  }
+
+  // Epic D: Policy Rules
+  async getPolicyRules(policyPackId: string): Promise<PolicyRule[]> {
+    return db.select().from(policyRules).where(eq(policyRules.policyPackId, policyPackId)).orderBy(policyRules.priority);
+  }
+
+  async createPolicyRule(data: InsertPolicyRule): Promise<PolicyRule> {
+    const [rule] = await db.insert(policyRules).values(data).returning();
+    return rule;
+  }
+
+  async updatePolicyRule(id: string, data: Partial<InsertPolicyRule>): Promise<PolicyRule | undefined> {
+    const [rule] = await db.update(policyRules).set(data).where(eq(policyRules.id, id)).returning();
+    return rule;
+  }
+
+  async deletePolicyRule(id: string): Promise<void> {
+    await db.delete(policyRules).where(eq(policyRules.id, id));
+  }
+
+  // Epic D: Policy Attachments
+  async getPolicyAttachments(tenantId: string, scopeType?: string, scopeId?: string): Promise<PolicyAttachment[]> {
+    let conditions = [eq(policyAttachments.tenantId, tenantId)];
+    if (scopeType) conditions.push(eq(policyAttachments.scopeType, scopeType));
+    if (scopeId) conditions.push(eq(policyAttachments.scopeId, scopeId));
+    return db.select().from(policyAttachments).where(and(...conditions)).orderBy(desc(policyAttachments.priority));
+  }
+
+  async createPolicyAttachment(data: InsertPolicyAttachment): Promise<PolicyAttachment> {
+    const [attachment] = await db.insert(policyAttachments).values(data).returning();
+    return attachment;
+  }
+
+  async updatePolicyAttachment(id: string, data: Partial<InsertPolicyAttachment>): Promise<PolicyAttachment | undefined> {
+    const [attachment] = await db.update(policyAttachments).set(data).where(eq(policyAttachments.id, id)).returning();
+    return attachment;
+  }
+
+  async deletePolicyAttachment(id: string): Promise<void> {
+    await db.delete(policyAttachments).where(eq(policyAttachments.id, id));
+  }
+
+  // Epic D: Policy Outcomes (FRD-D-REQ-004)
+  async getPolicyOutcomes(tenantId: string, bookingId?: string): Promise<PolicyOutcome[]> {
+    if (bookingId) {
+      return db.select().from(policyOutcomes).where(and(eq(policyOutcomes.tenantId, tenantId), eq(policyOutcomes.bookingId, bookingId)));
+    }
+    return db.select().from(policyOutcomes).where(eq(policyOutcomes.tenantId, tenantId)).orderBy(desc(policyOutcomes.appliedAt));
+  }
+
+  async createPolicyOutcome(data: InsertPolicyOutcome): Promise<PolicyOutcome> {
+    const [outcome] = await db.insert(policyOutcomes).values(data).returning();
+    return outcome;
+  }
+
+  async updatePolicyOutcome(id: string, data: Partial<InsertPolicyOutcome>): Promise<PolicyOutcome | undefined> {
+    const [outcome] = await db.update(policyOutcomes).set(data).where(eq(policyOutcomes.id, id)).returning();
+    return outcome;
+  }
+
+  // Epic D: Policy Exceptions (FRD-D-REQ-005)
+  async getPolicyExceptions(tenantId: string): Promise<PolicyException[]> {
+    return db.select().from(policyExceptions).where(eq(policyExceptions.tenantId, tenantId)).orderBy(desc(policyExceptions.requestedAt));
+  }
+
+  async getPolicyException(id: string): Promise<PolicyException | undefined> {
+    const [exception] = await db.select().from(policyExceptions).where(eq(policyExceptions.id, id));
+    return exception;
+  }
+
+  async createPolicyException(data: InsertPolicyException): Promise<PolicyException> {
+    const [exception] = await db.insert(policyExceptions).values(data).returning();
+    return exception;
+  }
+
+  async updatePolicyException(id: string, data: Partial<InsertPolicyException>): Promise<PolicyException | undefined> {
+    const [exception] = await db.update(policyExceptions).set(data).where(eq(policyExceptions.id, id)).returning();
+    return exception;
   }
 }
 
