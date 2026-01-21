@@ -100,6 +100,33 @@ export const roleAssignments = pgTable("role_assignments", {
 });
 
 // ============================================================================
+// PERMISSIONS (UM-REQ-007: Role-Permission Configuration)
+// ============================================================================
+
+export const permissions = pgTable("permissions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  category: text("category").notNull(),
+  isSystem: boolean("is_system").default(false).notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const rolePermissions = pgTable("role_permissions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  role: text("role").notNull(),
+  permissionId: varchar("permission_id").notNull().references(() => permissions.id),
+  grantedBy: varchar("granted_by").references(() => users.id),
+  grantedAt: timestamp("granted_at").defaultNow().notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
 // DIMENSIONS / STEWARDSHIP (BR-0004: Publish governance)
 // ============================================================================
 
@@ -885,6 +912,8 @@ export const insertLocationSchema = createInsertSchema(locations).omit({ id: tru
 export const insertUserSchema = createInsertSchema(users).omit({ id: true, createdAt: true });
 export const insertStaffInvitationSchema = createInsertSchema(staffInvitations).omit({ id: true, createdAt: true });
 export const insertRoleAssignmentSchema = createInsertSchema(roleAssignments).omit({ id: true, createdAt: true, grantedAt: true });
+export const insertPermissionSchema = createInsertSchema(permissions).omit({ id: true, createdAt: true });
+export const insertRolePermissionSchema = createInsertSchema(rolePermissions).omit({ id: true, createdAt: true, grantedAt: true });
 export const insertCategorySchema = createInsertSchema(categories).omit({ id: true, createdAt: true });
 export const insertTaxCategorySchema = createInsertSchema(taxCategories).omit({ id: true, createdAt: true });
 export const insertRevenueCategorySchema = createInsertSchema(revenueCategories).omit({ id: true, createdAt: true });
@@ -967,6 +996,10 @@ export type StaffInvitation = typeof staffInvitations.$inferSelect;
 export type RoleAssignment = typeof roleAssignments.$inferSelect;
 export type InsertStaffInvitation = z.infer<typeof insertStaffInvitationSchema>;
 export type InsertRoleAssignment = z.infer<typeof insertRoleAssignmentSchema>;
+export type Permission = typeof permissions.$inferSelect;
+export type InsertPermission = z.infer<typeof insertPermissionSchema>;
+export type RolePermission = typeof rolePermissions.$inferSelect;
+export type InsertRolePermission = z.infer<typeof insertRolePermissionSchema>;
 export type Category = typeof categories.$inferSelect;
 export type TaxCategory = typeof taxCategories.$inferSelect;
 export type RevenueCategory = typeof revenueCategories.$inferSelect;

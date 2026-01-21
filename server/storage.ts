@@ -1,19 +1,19 @@
 import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
 import { db } from "./db";
 import {
-  tenants, businessEntities, locations, users, staffInvitations, roleAssignments, categories, taxCategories, revenueCategories,
+  tenants, businessEntities, locations, users, staffInvitations, roleAssignments, permissions, rolePermissions, categories, taxCategories, revenueCategories,
   offerings, offeringVersions, auditEvents, charges, chargeLineItems, adjustments, refunds, bookings,
   memberships, creditBalances, creditRedemptions, paymentAttempts,
   leads, leadTasks, consentEntries, notificationEvents, delegations,
   classSchedules, sessionInstances, attendanceRecords, staffAvailability, waitlistEntries,
   policyPacks, policyRules, policyAttachments, policyOutcomes, policyExceptions,
-  type Tenant, type BusinessEntity, type Location, type User, type StaffInvitation, type RoleAssignment, type Category, type TaxCategory, type RevenueCategory,
+  type Tenant, type BusinessEntity, type Location, type User, type StaffInvitation, type RoleAssignment, type Permission, type RolePermission, type Category, type TaxCategory, type RevenueCategory,
   type Offering, type OfferingVersion, type AuditEvent, type Charge, type ChargeLineItem, type Adjustment, type Refund, type Booking,
   type Membership, type CreditBalance, type CreditRedemption, type PaymentAttempt,
   type Lead, type LeadTask, type ConsentEntry, type NotificationEvent, type Delegation,
   type ClassSchedule, type SessionInstance, type AttendanceRecord, type StaffAvailability, type WaitlistEntry,
   type PolicyPack, type PolicyRule, type PolicyAttachment, type PolicyOutcome, type PolicyException,
-  type InsertTenant, type InsertBusinessEntity, type InsertLocation, type InsertUser, type InsertStaffInvitation, type InsertRoleAssignment, type InsertCategory, type InsertTaxCategory, type InsertRevenueCategory,
+  type InsertTenant, type InsertBusinessEntity, type InsertLocation, type InsertUser, type InsertStaffInvitation, type InsertRoleAssignment, type InsertPermission, type InsertRolePermission, type InsertCategory, type InsertTaxCategory, type InsertRevenueCategory,
   type InsertOffering, type InsertOfferingVersion, type InsertAuditEvent, type InsertCharge, type InsertChargeLineItem, type InsertAdjustment, type InsertRefund, type InsertBooking,
   type InsertMembership, type InsertCreditBalance, type InsertCreditRedemption, type InsertPaymentAttempt,
   type InsertLead, type InsertLeadTask, type InsertConsentEntry, type InsertNotificationEvent, type InsertDelegation,
@@ -56,6 +56,16 @@ export interface IStorage {
   getUserRoleAssignments(userId: string): Promise<RoleAssignment[]>;
   createRoleAssignment(data: InsertRoleAssignment): Promise<RoleAssignment>;
   revokeRoleAssignment(id: string, revokedBy: string): Promise<RoleAssignment | undefined>;
+
+  // Permissions (UM-REQ-007: Role-Permission Configuration)
+  getPermissions(tenantId: string): Promise<Permission[]>;
+  createPermission(data: InsertPermission): Promise<Permission>;
+  updatePermission(id: string, data: Partial<InsertPermission>): Promise<Permission | undefined>;
+  deletePermission(id: string): Promise<boolean>;
+  getRolePermissions(tenantId: string, role?: string): Promise<RolePermission[]>;
+  createRolePermission(data: InsertRolePermission): Promise<RolePermission>;
+  deleteRolePermission(id: string): Promise<boolean>;
+  getRolesWithPermissions(tenantId: string): Promise<{ role: string; permissions: Permission[] }[]>;
 
   // Categories
   getCategories(tenantId: string): Promise<Category[]>;
@@ -371,6 +381,70 @@ export class DatabaseStorage implements IStorage {
       revokedBy
     }).where(eq(roleAssignments.id, id)).returning();
     return assignment;
+  }
+
+  // Permissions (UM-REQ-007: Role-Permission Configuration)
+  async getPermissions(tenantId: string): Promise<Permission[]> {
+    return db.select().from(permissions).where(eq(permissions.tenantId, tenantId));
+  }
+
+  async createPermission(data: InsertPermission): Promise<Permission> {
+    const [permission] = await db.insert(permissions).values(data).returning();
+    return permission;
+  }
+
+  async updatePermission(id: string, data: Partial<InsertPermission>): Promise<Permission | undefined> {
+    const [permission] = await db.update(permissions).set(data).where(eq(permissions.id, id)).returning();
+    return permission;
+  }
+
+  async deletePermission(id: string): Promise<boolean> {
+    const result = await db.delete(permissions).where(eq(permissions.id, id));
+    return true;
+  }
+
+  async getRolePermissions(tenantId: string, role?: string): Promise<RolePermission[]> {
+    if (role) {
+      return db.select().from(rolePermissions).where(
+        and(eq(rolePermissions.tenantId, tenantId), eq(rolePermissions.role, role), eq(rolePermissions.isActive, true))
+      );
+    }
+    return db.select().from(rolePermissions).where(
+      and(eq(rolePermissions.tenantId, tenantId), eq(rolePermissions.isActive, true))
+    );
+  }
+
+  async createRolePermission(data: InsertRolePermission): Promise<RolePermission> {
+    const [rolePermission] = await db.insert(rolePermissions).values(data).returning();
+    return rolePermission;
+  }
+
+  async deleteRolePermission(id: string): Promise<boolean> {
+    await db.update(rolePermissions).set({ isActive: false }).where(eq(rolePermissions.id, id));
+    return true;
+  }
+
+  async getRolesWithPermissions(tenantId: string): Promise<{ role: string; permissions: Permission[] }[]> {
+    const allPermissions = await this.getPermissions(tenantId);
+    const allRolePermissions = await this.getRolePermissions(tenantId);
+    
+    const roleGroups = new Map<string, Permission[]>();
+    const roles = ["company_admin", "location_manager", "finance_admin", "front_desk", "instructor", "auditor", "security_admin", "member"];
+    
+    for (const role of roles) {
+      roleGroups.set(role, []);
+    }
+    
+    for (const rp of allRolePermissions) {
+      const perm = allPermissions.find(p => p.id === rp.permissionId);
+      if (perm) {
+        const existing = roleGroups.get(rp.role) || [];
+        existing.push(perm);
+        roleGroups.set(rp.role, existing);
+      }
+    }
+    
+    return Array.from(roleGroups.entries()).map(([role, permissions]) => ({ role, permissions }));
   }
 
   // Categories
