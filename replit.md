@@ -3,6 +3,7 @@
 ## Overview
 A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 - **Epic A**: Unified Offering Model with draft/publish/versioning workflow
+- **Epic B**: Baseline Commerce and POS with memberships, credit packs, and closeout
 - **Identity Basics**: Multi-tenant hierarchy and RBAC with scopes
 - **Audit Logging**: Append-only evidence-grade audit trail
 - **UCE-lite Charge Engine**: Quote/Commit/Adjust/Refund workflow
@@ -46,8 +47,13 @@ A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 - **refunds**: Refund records
 - **bookings**: Appointments/classes pinned to OfferingVersion
 - **audit_events**: Append-only audit log
+- **memberships**: Status lifecycle (active/past_due/frozen/cancelled) with reason codes (EB-REQ-002)
+- **credit_balances**: Credit pack balances per customer (EB-REQ-003)
+- **credit_redemptions**: Per-line-item credit usage linked to charge/version (EB-REQ-004)
+- **payment_attempts**: Tokenized payment tracking (FRD-B-REQ-002)
 
 ## API Endpoints
+### Epic A
 - `GET/POST /api/tenants` - Tenant management
 - `GET /api/tenants/:id/offerings` - List offerings
 - `POST /api/tenants/:id/offerings` - Create offering (starts as draft)
@@ -61,15 +67,31 @@ A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 - `POST /api/charges/:id/refund` - Issue refund
 - `GET /api/tenants/:id/audit-events` - Audit log
 
+### Epic B
+- `GET/POST /api/tenants/:id/memberships` - Membership CRUD (EB-REQ-002)
+- `PUT /api/memberships/:id` - Update membership status with reason codes
+- `GET /api/tenants/:id/credit-balances` - Credit pack balances (EB-REQ-003)
+- `POST /api/tenants/:id/credit-balances` - Create credit pack
+- `POST /api/credit-balances/:id/redeem` - Credit redemption with line-item linkage (EB-REQ-004)
+- `GET /api/charges/:id/line-items` - Line items for credit redemption
+- `GET /api/tenants/:id/closeout/summary` - Daily reconciliation summary (FRD-B-REQ-005)
+- `GET /api/tenants/:id/closeout/details` - Charge drilldown by date/location
+
 ## Frontend Pages
+### Epic A
 1. **Offerings**: List/create offerings, view status badges
 2. **Offering Detail**: Edit draft, validate, publish, create new draft from published
 3. **Categories/Tax/Revenue**: Dimension stewardship
-4. **POS Catalog**: Channel-gated selling, cart, checkout
+4. **POS Catalog**: Channel-gated selling, cart, checkout with pay-later/comp
 5. **Charges**: View committed charges, adjustments, refunds
 6. **Audit Log**: Searchable/filterable audit trail
 7. **Organization**: Hierarchy visualization
 8. **Bookings**: OfferingVersion-pinned bookings
+
+### Epic B
+9. **Memberships**: Status lifecycle management with reason codes (EB-REQ-002)
+10. **Credit Packs**: Balance tracking and usage history (EB-REQ-003)
+11. **Closeout**: Daily reconciliation with transaction drilldown (FRD-B-REQ-005)
 
 ## Running the Project
 ```bash
@@ -92,6 +114,10 @@ POST to `/api/seed` to create demo data:
 4. **Location availability**: Offerings scoped to specific locations
 5. **Idempotent commits**: Charge commits use idempotency keys
 6. **"As-sold" tracking**: Line items reference OfferingVersion ID for audit
+7. **Credit redemption linkage**: Each redemption is tied to chargeLineItemId and redeemedOfferingVersionId for full auditability (EB-REQ-004)
+8. **Multi-line-item credit redemption**: Credits are iteratively applied across all eligible line items (class/appointment types) until exhausted
+9. **Membership status lifecycle**: Zod validation enforces enum values and reason codes with timestamps (EB-REQ-002)
+10. **Payment tokenization-only**: No raw card data stored; tokens only for PCI compliance (FRD-B-REQ-002)
 
 ## Prototype Limitations (Out of Scope)
 - **Authentication/Authorization**: API routes are public; RBAC enforcement is modeled in schema but not enforced at runtime
@@ -100,6 +126,7 @@ POST to `/api/seed` to create demo data:
 
 ## Test Coverage
 End-to-end test validated:
+### Epic A
 - Offerings list with status badges (draft/published)
 - POS catalog with channel/location gating
 - Cart functionality (add, quantity)
@@ -107,3 +134,10 @@ End-to-end test validated:
 - Receipt display
 - Charges table with status
 - Audit log with charge.committed events
+
+### Epic B
+- Memberships page with status lifecycle management
+- Credit Packs page with balance tracking
+- Credit redemption in POS checkout with multi-line-item support
+- Pay-later and comp checkout options with reason codes
+- Closeout daily reconciliation summary and drilldown
