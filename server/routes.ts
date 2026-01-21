@@ -1921,6 +1921,7 @@ export async function registerRoutes(
   });
 
   // Member Portal: Get memberships and credit balances by customer email (EC-REQ-008)
+  // FRD-C-REQ-007: Membership hold/freeze visibility and deterministic eligibility messaging
   app.get("/api/tenants/:tenantId/member/account", async (req, res) => {
     try {
       const { email } = req.query;
@@ -1938,11 +1939,109 @@ export async function registerRoutes(
         return { ...membership, offeringVersion: version };
       }));
 
-      res.json({ memberships: enrichedMemberships, creditBalances });
+      // FRD-C-REQ-007: Compute canonical eligibility status and message server-side
+      // Deterministic messaging - no UI-invented logic allowed
+      const eligibility = computeBookingEligibility(enrichedMemberships);
+
+      res.json({ memberships: enrichedMemberships, creditBalances, eligibility });
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch member account" });
     }
   });
+
+  // FRD-C-REQ-007: Compute deterministic eligibility for booking actions
+  // Returns canonical status and message derived from membership state
+  // Includes all blocking statuses: frozen, past_due, cancelled
+  interface EligibilityDetail {
+    membershipName: string;
+    status: string;
+    reasonCode: string;
+    message: string;
+  }
+  
+  function computeBookingEligibility(memberships: Array<{ status: string; frozenAt?: Date | null; unfreezeDate?: Date | null; frozenReason?: string | null; pastDueAt?: Date | null; pastDueReason?: string | null; cancelledAt?: Date | null; cancelReason?: string | null; offeringVersion?: { displayName?: string | null; [key: string]: unknown } | null }>) {
+    // All blocking statuses that may affect booking eligibility
+    const blockedMemberships = memberships.filter(m => 
+      m.status === "frozen" || m.status === "past_due" || m.status === "cancelled"
+    );
+    
+    if (blockedMemberships.length === 0) {
+      return { eligible: true, message: null, details: [] as EligibilityDetail[] };
+    }
+
+    const details: EligibilityDetail[] = blockedMemberships.map(m => {
+      const name = m.offeringVersion?.displayName || "Membership";
+      
+      if (m.status === "frozen") {
+        // Only include dates if we have them - safe fallback per FRD
+        if (m.frozenAt && m.unfreezeDate) {
+          return {
+            membershipName: name,
+            status: "frozen",
+            reasonCode: "MEMBERSHIP_ON_HOLD",
+            message: `${name}: On hold from ${new Date(m.frozenAt).toLocaleDateString()} until ${new Date(m.unfreezeDate).toLocaleDateString()}. Booking may be restricted.`,
+          };
+        } else if (m.frozenAt) {
+          return {
+            membershipName: name,
+            status: "frozen",
+            reasonCode: "MEMBERSHIP_ON_HOLD",
+            message: `${name}: On hold since ${new Date(m.frozenAt).toLocaleDateString()}. Contact your location for details.`,
+          };
+        } else {
+          // Safe generic fallback when metadata is missing
+          return {
+            membershipName: name,
+            status: "frozen",
+            reasonCode: "MEMBERSHIP_STATUS_UNKNOWN",
+            message: `${name}: Your membership status may affect booking eligibility. Contact your location for assistance.`,
+          };
+        }
+      }
+      
+      if (m.status === "past_due") {
+        if (m.pastDueAt) {
+          return {
+            membershipName: name,
+            status: "past_due",
+            reasonCode: "PAYMENT_PAST_DUE",
+            message: `${name}: Payment past due since ${new Date(m.pastDueAt).toLocaleDateString()}. Please update your payment method.`,
+          };
+        } else {
+          // Safe generic fallback when metadata is missing
+          return {
+            membershipName: name,
+            status: "past_due",
+            reasonCode: "PAYMENT_STATUS_UNKNOWN",
+            message: `${name}: Your account status may affect booking eligibility. Contact your location for assistance.`,
+          };
+        }
+      }
+
+      if (m.status === "cancelled") {
+        return {
+          membershipName: name,
+          status: "cancelled",
+          reasonCode: "MEMBERSHIP_CANCELLED",
+          message: `${name}: This membership has been cancelled. Booking is not available.`,
+        };
+      }
+
+      // Fallback for any unknown blocking status
+      return {
+        membershipName: name,
+        status: m.status,
+        reasonCode: "MEMBERSHIP_STATUS_UNKNOWN",
+        message: `${name}: Your membership status may affect booking eligibility. Contact your location for assistance.`,
+      };
+    }).filter((d): d is EligibilityDetail => d !== null);
+
+    return {
+      eligible: false,
+      message: "Your membership status may affect your ability to book. See details below.",
+      details,
+    };
+  }
 
   // ============================================================================
   // SEED DATA

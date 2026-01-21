@@ -98,7 +98,7 @@ A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 - `POST /api/bookings/:id/cancel` - Cancel with policy transparency (FRD-C-REQ-004)
 - `GET /api/tenants/:id/member/bookings?email=` - Member portal bookings (FRD-C-REQ-002)
 - `GET /api/tenants/:id/member/receipts?email=` - Member portal receipts (FRD-C-REQ-003)
-- `GET /api/tenants/:id/member/account?email=` - Member portal account info (EC-REQ-008)
+- `GET /api/tenants/:id/member/account?email=` - Member portal account info with eligibility (FRD-C-REQ-007, EC-REQ-008)
 
 ## Frontend Pages
 ### Epic A
@@ -150,6 +150,7 @@ POST to `/api/seed` to create demo data:
 13. **Consent tracking with timestamps**: Separate optedInAt/optedOutAt for SMS and email channels (FRD-C-REQ-005)
 14. **Member portal email-based access**: Simple email lookup for bookings, receipts, and account info (FRD-C-REQ-002/003)
 15. **Delegation permissions**: Guardian/dependent relationships with canBook/canPay/canViewReceipts flags (EC-REQ-003)
+16. **Membership hold/freeze visibility**: Server-derived deterministic eligibility messaging with unfreezeDate window; no UI-invented logic (FRD-C-REQ-007)
 
 ## Prototype Limitations (Out of Scope)
 - **Authentication/Authorization**: API routes are public; RBAC enforcement is modeled in schema but not enforced at runtime

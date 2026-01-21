@@ -37,6 +37,11 @@ interface MembershipWithVersion {
   status: string;
   startDate?: Date | string;
   endDate?: Date | string;
+  frozenAt?: Date | string;
+  frozenReason?: string;
+  unfreezeDate?: Date | string;
+  pastDueAt?: Date | string;
+  pastDueReason?: string;
   offeringVersion?: {
     displayName: string;
     priceCents: number;
@@ -49,6 +54,20 @@ interface CreditBalance {
   balanceRemaining: number;
   originalBalance: number;
   purchasedAt?: Date | string;
+}
+
+// FRD-C-REQ-007: Server-derived eligibility for deterministic messaging
+interface EligibilityDetail {
+  membershipName: string;
+  status: string;
+  reasonCode: string;
+  message: string;
+}
+
+interface BookingEligibility {
+  eligible: boolean;
+  message: string | null;
+  details: EligibilityDetail[];
 }
 
 interface ChargeReceipt {
@@ -90,6 +109,7 @@ export default function MemberPortalPage() {
   const { data: account, isLoading: accountLoading } = useQuery<{
     memberships: MembershipWithVersion[];
     creditBalances: CreditBalance[];
+    eligibility: BookingEligibility;
   }>({
     queryKey: [`/api/tenants/${currentTenant?.id}/member/account?email=${encodeURIComponent(memberEmail)}`],
     enabled: !!currentTenant?.id && isLoggedIn && !!memberEmail,
@@ -209,6 +229,29 @@ export default function MemberPortalPage() {
         </TabsList>
 
         <TabsContent value="bookings" className="space-y-4">
+          {/* FRD-C-REQ-007: Render server-provided eligibility messages verbatim - no UI-invented logic */}
+          {account?.eligibility && !account.eligibility.eligible && account.eligibility.details?.length > 0 && (
+            <Card className="border-yellow-200 dark:border-yellow-800 bg-yellow-50 dark:bg-yellow-950" data-testid="card-eligibility-alert">
+              <CardContent className="pt-4">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="w-5 h-5 text-yellow-600 dark:text-yellow-400 mt-0.5 flex-shrink-0" />
+                  <div className="space-y-1">
+                    <div className="font-medium text-yellow-800 dark:text-yellow-200">
+                      Booking Eligibility Notice
+                    </div>
+                    {account.eligibility.details
+                      .filter((detail): detail is EligibilityDetail => detail != null && !!detail.message)
+                      .map((detail, idx) => (
+                        <div key={idx} className="text-sm text-yellow-700 dark:text-yellow-300" data-testid={`text-eligibility-${detail.reasonCode}`}>
+                          {detail.message}
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           <Card>
             <CardHeader>
               <CardTitle>Upcoming Bookings</CardTitle>
@@ -382,38 +425,93 @@ export default function MemberPortalPage() {
                   No active memberships
                 </p>
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Membership</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Price</TableHead>
-                      <TableHead>Start Date</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {account.memberships.map((membership) => (
-                      <TableRow key={membership.id} data-testid={`row-membership-${membership.id}`}>
-                        <TableCell className="font-medium">
-                          {membership.offeringVersion?.displayName || "Membership"}
-                        </TableCell>
-                        <TableCell>
-                          <Badge className={statusColors[membership.status] || ""}>
-                            {membership.status}
+                <div className="space-y-4">
+                  {account.memberships.map((membership) => (
+                    <Card key={membership.id} className="border" data-testid={`card-membership-${membership.id}`}>
+                      <CardContent className="pt-4">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                          <div className="space-y-1">
+                            <div className="font-medium text-lg">
+                              {membership.offeringVersion?.displayName || "Membership"}
+                            </div>
+                            <div className="text-sm text-muted-foreground">
+                              ${((membership.offeringVersion?.priceCents || 0) / 100).toFixed(2)}/mo
+                              {" - Started "}
+                              {membership.startDate
+                                ? new Date(membership.startDate).toLocaleDateString()
+                                : "-"}
+                            </div>
+                          </div>
+                          <Badge 
+                            className={statusColors[membership.status] || ""}
+                            data-testid={`badge-status-${membership.id}`}
+                          >
+                            {membership.status === "frozen" ? "On Hold" : membership.status}
                           </Badge>
-                        </TableCell>
-                        <TableCell>
-                          ${((membership.offeringVersion?.priceCents || 0) / 100).toFixed(2)}/mo
-                        </TableCell>
-                        <TableCell>
-                          {membership.startDate
-                            ? new Date(membership.startDate).toLocaleDateString()
-                            : "-"}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                        </div>
+
+                        {membership.status === "frozen" && (
+                          <div className="mt-4 p-3 bg-blue-50 dark:bg-blue-950 rounded-md border border-blue-200 dark:border-blue-800" data-testid={`alert-frozen-${membership.id}`}>
+                            <div className="flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 text-blue-600 dark:text-blue-400 mt-0.5 flex-shrink-0" />
+                              <div className="space-y-1">
+                                <div className="font-medium text-sm text-blue-800 dark:text-blue-200">
+                                  Membership On Hold
+                                </div>
+                                <div className="text-sm text-blue-700 dark:text-blue-300">
+                                  {membership.frozenReason || "Your membership is currently on hold."}
+                                </div>
+                                <div className="text-xs text-blue-600 dark:text-blue-400">
+                                  {membership.frozenAt && (
+                                    <>Hold started: {new Date(membership.frozenAt).toLocaleDateString()}</>
+                                  )}
+                                  {membership.unfreezeDate && (
+                                    <> &bull; Resumes: {new Date(membership.unfreezeDate).toLocaleDateString()}</>
+                                  )}
+                                  {!membership.unfreezeDate && membership.frozenAt && (
+                                    <> &bull; Contact your location for resumption date</>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {membership.status === "past_due" && (
+                          <div className="mt-4 p-3 bg-yellow-50 dark:bg-yellow-950 rounded-md border border-yellow-200 dark:border-yellow-800" data-testid={`alert-pastdue-${membership.id}`}>
+                            <div className="flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 text-yellow-600 dark:text-yellow-400 mt-0.5 flex-shrink-0" />
+                              <div className="space-y-1">
+                                <div className="font-medium text-sm text-yellow-800 dark:text-yellow-200">
+                                  Payment Past Due
+                                </div>
+                                <div className="text-sm text-yellow-700 dark:text-yellow-300">
+                                  {membership.pastDueReason || "Please update your payment method to continue booking."}
+                                </div>
+                                {membership.pastDueAt && (
+                                  <div className="text-xs text-yellow-600 dark:text-yellow-400">
+                                    Since: {new Date(membership.pastDueAt).toLocaleDateString()}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {membership.status === "cancelled" && (
+                          <div className="mt-4 p-3 bg-red-50 dark:bg-red-950 rounded-md border border-red-200 dark:border-red-800" data-testid={`alert-cancelled-${membership.id}`}>
+                            <div className="flex items-start gap-2">
+                              <X className="w-4 h-4 text-red-600 dark:text-red-400 mt-0.5 flex-shrink-0" />
+                              <div className="text-sm text-red-700 dark:text-red-300">
+                                This membership has been cancelled.
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
               )}
             </CardContent>
           </Card>
