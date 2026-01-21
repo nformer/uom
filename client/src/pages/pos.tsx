@@ -286,16 +286,16 @@ export default function POSPage() {
               </Card>
             ) : (
               catalog.map((version) => (
-                <Card key={version.id} className="hover-elevate cursor-pointer" data-testid={`catalog-item-${version.id}`}>
+                <Card key={version.id} className="hover-elevate cursor-pointer flex flex-col" data-testid={`catalog-item-${version.id}`}>
                   <CardHeader className="pb-2">
                     <CardTitle className="text-base">{version.name}</CardTitle>
                     <Badge variant="outline" className="w-fit text-xs">{version.type}</Badge>
                   </CardHeader>
-                  <CardContent className="pb-2">
+                  <CardContent className="pb-2 flex-1">
                     <p className="text-sm text-muted-foreground line-clamp-2">{version.description}</p>
                     <p className="text-lg font-semibold mt-2">${parseFloat(version.price).toFixed(2)}</p>
                   </CardContent>
-                  <CardFooter>
+                  <CardFooter className="mt-auto">
                     <Button className="w-full" size="sm" onClick={() => addToCart(version)} data-testid={`button-add-${version.id}`}>
                       <Plus className="w-4 h-4 mr-2" />
                       Add to Cart
