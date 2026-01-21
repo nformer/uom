@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import {
   Package, FileText, Tags, DollarSign, Receipt, ClipboardList, 
   ShoppingCart, Building2, History, Settings, Users, CreditCard, Calculator,
-  UserPlus, User, Calendar, UserCheck, Shield
+  UserPlus, User, Calendar, UserCheck, Shield, Lock
 } from "lucide-react";
 import {
   Sidebar,
@@ -55,6 +55,7 @@ const classItems = [
 
 const governanceItems = [
   { title: "User Management", url: "/user-management", icon: Users },
+  { title: "Roles & Permissions", url: "/roles-permissions", icon: Lock },
   { title: "Audit Log", url: "/audit", icon: History },
   { title: "Organization", url: "/organization", icon: Building2 },
 ];

@@ -3012,6 +3012,97 @@ export async function registerRoutes(
     }
   });
 
+  // Seed permissions data
+  app.post("/api/seed-permissions", async (req, res) => {
+    try {
+      const tenants = await storage.getTenants();
+      if (tenants.length === 0) {
+        return res.status(400).json({ error: "No tenants found. Run /api/seed first." });
+      }
+      
+      const tenant = tenants[0];
+      const existingPermissions = await storage.getPermissions(tenant.id);
+      if (existingPermissions.length > 0) {
+        return res.json({ message: "Permissions already seeded", permissions: existingPermissions });
+      }
+      
+      const permissionDefs = [
+        { code: "offerings:view", name: "View Offerings", category: "offerings", description: "View offerings catalog" },
+        { code: "offerings:create", name: "Create Offerings", category: "offerings", description: "Create new offerings" },
+        { code: "offerings:edit", name: "Edit Offerings", category: "offerings", description: "Edit existing offerings" },
+        { code: "offerings:publish", name: "Publish Offerings", category: "offerings", description: "Publish offerings to catalog" },
+        { code: "offerings:retire", name: "Retire Offerings", category: "offerings", description: "Retire offerings from catalog" },
+        { code: "commerce:pos", name: "Access POS", category: "commerce", description: "Access point of sale" },
+        { code: "commerce:checkout", name: "Process Checkout", category: "commerce", description: "Process customer checkout" },
+        { code: "commerce:refund", name: "Issue Refunds", category: "commerce", description: "Issue refunds to customers" },
+        { code: "commerce:closeout", name: "Run Closeout", category: "commerce", description: "Run daily closeout" },
+        { code: "members:view", name: "View Members", category: "members", description: "View member profiles" },
+        { code: "members:edit", name: "Edit Members", category: "members", description: "Edit member profiles" },
+        { code: "members:membership", name: "Manage Memberships", category: "members", description: "Manage member subscriptions" },
+        { code: "members:credits", name: "Manage Credits", category: "members", description: "Manage credit packs" },
+        { code: "classes:view", name: "View Classes", category: "classes", description: "View class schedules" },
+        { code: "classes:schedule", name: "Schedule Classes", category: "classes", description: "Create and edit class schedules" },
+        { code: "classes:attendance", name: "Take Attendance", category: "classes", description: "Mark attendance for classes" },
+        { code: "classes:roster", name: "Manage Roster", category: "classes", description: "Manage class rosters" },
+        { code: "users:view", name: "View Users", category: "users", description: "View staff directory" },
+        { code: "users:invite", name: "Invite Users", category: "users", description: "Invite new staff members" },
+        { code: "users:roles", name: "Assign Roles", category: "users", description: "Assign roles to users" },
+        { code: "users:deactivate", name: "Deactivate Users", category: "users", description: "Deactivate user accounts" },
+        { code: "settings:view", name: "View Settings", category: "settings", description: "View system settings" },
+        { code: "settings:edit", name: "Edit Settings", category: "settings", description: "Edit system settings" },
+        { code: "reports:view", name: "View Reports", category: "reports", description: "View reports and analytics" },
+        { code: "reports:export", name: "Export Reports", category: "reports", description: "Export reports to file" },
+        { code: "audit:view", name: "View Audit Log", category: "audit", description: "View audit trail" },
+        { code: "audit:export", name: "Export Audit Log", category: "audit", description: "Export audit log" },
+      ];
+      
+      const createdPermissions = [];
+      for (const perm of permissionDefs) {
+        const created = await storage.createPermission({
+          tenantId: tenant.id,
+          ...perm,
+        });
+        createdPermissions.push(created);
+      }
+      
+      // Assign default permissions to roles
+      const users = await storage.getUsers(tenant.id);
+      const adminUser = users.find(u => u.role === "company_admin");
+      
+      const roleDefaultPermissions: Record<string, string[]> = {
+        company_admin: permissionDefs.map(p => p.code),
+        location_manager: ["offerings:view", "commerce:pos", "commerce:checkout", "members:view", "members:edit", "classes:view", "classes:schedule", "classes:attendance", "classes:roster", "users:view", "reports:view"],
+        finance_admin: ["offerings:view", "commerce:pos", "commerce:checkout", "commerce:refund", "commerce:closeout", "members:view", "reports:view", "reports:export", "audit:view", "audit:export"],
+        front_desk: ["offerings:view", "commerce:pos", "commerce:checkout", "members:view", "classes:view", "classes:attendance"],
+        instructor: ["offerings:view", "classes:view", "classes:attendance", "classes:roster", "members:view"],
+        auditor: ["offerings:view", "members:view", "classes:view", "reports:view", "reports:export", "audit:view", "audit:export"],
+      };
+      
+      for (const [role, permCodes] of Object.entries(roleDefaultPermissions)) {
+        for (const code of permCodes) {
+          const perm = createdPermissions.find(p => p.code === code);
+          if (perm) {
+            await storage.createRolePermission({
+              tenantId: tenant.id,
+              role,
+              permissionId: perm.id,
+              grantedBy: adminUser?.id,
+            });
+          }
+        }
+      }
+      
+      res.json({
+        message: "Permissions seeded successfully",
+        permissionsCount: createdPermissions.length,
+        rolesConfigured: Object.keys(roleDefaultPermissions).length,
+      });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to seed permissions" });
+    }
+  });
+
   // ============ EPIC D: CLASS SCHEDULES (FRD-D-REQ-001) ============
   
   // Get class schedules for a tenant
