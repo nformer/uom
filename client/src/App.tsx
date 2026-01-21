@@ -18,6 +18,9 @@ import ChargesPage from "@/pages/charges";
 import BookingsPage from "@/pages/bookings";
 import AuditPage from "@/pages/audit";
 import OrganizationPage from "@/pages/organization";
+import MembershipsPage from "@/pages/memberships";
+import CreditPacksPage from "@/pages/credit-packs";
+import CloseoutPage from "@/pages/closeout";
 
 function Router() {
   return (
@@ -33,6 +36,9 @@ function Router() {
       <Route path="/pos" component={POSPage} />
       <Route path="/charges" component={ChargesPage} />
       <Route path="/bookings" component={BookingsPage} />
+      <Route path="/memberships" component={MembershipsPage} />
+      <Route path="/credit-packs" component={CreditPacksPage} />
+      <Route path="/closeout" component={CloseoutPage} />
       <Route path="/audit" component={AuditPage} />
       <Route path="/organization" component={OrganizationPage} />
       <Route component={NotFound} />

@@ -217,6 +217,82 @@ export const refunds = pgTable("refunds", {
 });
 
 // ============================================================================
+// MEMBERSHIPS (EB-REQ-001, EB-REQ-002: Membership status lifecycle)
+// ============================================================================
+
+export const membershipStatusEnum = ["active", "past_due", "frozen", "cancelled"] as const;
+
+export const memberships = pgTable("memberships", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  customerId: varchar("customer_id"),
+  customerName: text("customer_name").notNull(),
+  customerEmail: text("customer_email"),
+  offeringVersionId: varchar("offering_version_id").notNull().references(() => offeringVersions.id),
+  chargeId: varchar("charge_id").references(() => charges.id),
+  status: text("status").notNull().default("active"),
+  startDate: timestamp("start_date").defaultNow().notNull(),
+  endDate: timestamp("end_date"),
+  frozenAt: timestamp("frozen_at"),
+  frozenReason: text("frozen_reason"),
+  cancelledAt: timestamp("cancelled_at"),
+  cancelReason: text("cancel_reason"),
+  pastDueAt: timestamp("past_due_at"),
+  pastDueReason: text("past_due_reason"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================================================
+// CREDIT PACKS / ENTITLEMENTS (EB-REQ-003, EB-REQ-004)
+// ============================================================================
+
+export const creditBalances = pgTable("credit_balances", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  customerId: varchar("customer_id"),
+  customerName: text("customer_name").notNull(),
+  customerEmail: text("customer_email"),
+  offeringVersionId: varchar("offering_version_id").notNull().references(() => offeringVersions.id),
+  chargeId: varchar("charge_id").references(() => charges.id),
+  initialCredits: integer("initial_credits").notNull(),
+  remainingCredits: integer("remaining_credits").notNull(),
+  expiresAt: timestamp("expires_at"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const creditRedemptions = pgTable("credit_redemptions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  creditBalanceId: varchar("credit_balance_id").notNull().references(() => creditBalances.id),
+  chargeId: varchar("charge_id").notNull().references(() => charges.id),
+  chargeLineItemId: varchar("charge_line_item_id").references(() => chargeLineItems.id),
+  creditsUsed: integer("credits_used").notNull(),
+  redeemedOfferingVersionId: varchar("redeemed_offering_version_id").references(() => offeringVersions.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
+// PAYMENT ATTEMPTS (FRD-B-REQ-002: Tokenization-only, no raw card data)
+// ============================================================================
+
+export const paymentAttemptStatusEnum = ["pending", "succeeded", "failed", "cancelled"] as const;
+
+export const paymentAttempts = pgTable("payment_attempts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  chargeId: varchar("charge_id").notNull().references(() => charges.id),
+  amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
+  status: text("status").notNull().default("pending"),
+  paymentMethod: text("payment_method").notNull(),
+  providerRef: text("provider_ref"),
+  providerResponse: jsonb("provider_response"),
+  failureReason: text("failure_reason"),
+  attemptedBy: varchar("attempted_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
 // BOOKINGS (Minimal for demo - references OfferingVersion)
 // ============================================================================
 
@@ -248,6 +324,8 @@ export const tenantsRelations = relations(tenants, ({ many }) => ({
   auditEvents: many(auditEvents),
   charges: many(charges),
   bookings: many(bookings),
+  memberships: many(memberships),
+  creditBalances: many(creditBalances),
 }));
 
 export const businessEntitiesRelations = relations(businessEntities, ({ one, many }) => ({
@@ -286,6 +364,7 @@ export const chargesRelations = relations(charges, ({ one, many }) => ({
   lineItems: many(chargeLineItems),
   adjustments: many(adjustments),
   refunds: many(refunds),
+  paymentAttempts: many(paymentAttempts),
 }));
 
 export const chargeLineItemsRelations = relations(chargeLineItems, ({ one }) => ({
@@ -310,6 +389,30 @@ export const bookingsRelations = relations(bookings, ({ one }) => ({
   charge: one(charges, { fields: [bookings.chargeId], references: [charges.id] }),
 }));
 
+export const membershipsRelations = relations(memberships, ({ one }) => ({
+  tenant: one(tenants, { fields: [memberships.tenantId], references: [tenants.id] }),
+  offeringVersion: one(offeringVersions, { fields: [memberships.offeringVersionId], references: [offeringVersions.id] }),
+  charge: one(charges, { fields: [memberships.chargeId], references: [charges.id] }),
+}));
+
+export const creditBalancesRelations = relations(creditBalances, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [creditBalances.tenantId], references: [tenants.id] }),
+  offeringVersion: one(offeringVersions, { fields: [creditBalances.offeringVersionId], references: [offeringVersions.id] }),
+  charge: one(charges, { fields: [creditBalances.chargeId], references: [charges.id] }),
+  redemptions: many(creditRedemptions),
+}));
+
+export const creditRedemptionsRelations = relations(creditRedemptions, ({ one }) => ({
+  creditBalance: one(creditBalances, { fields: [creditRedemptions.creditBalanceId], references: [creditBalances.id] }),
+  charge: one(charges, { fields: [creditRedemptions.chargeId], references: [charges.id] }),
+  chargeLineItem: one(chargeLineItems, { fields: [creditRedemptions.chargeLineItemId], references: [chargeLineItems.id] }),
+  redeemedOfferingVersion: one(offeringVersions, { fields: [creditRedemptions.redeemedOfferingVersionId], references: [offeringVersions.id] }),
+}));
+
+export const paymentAttemptsRelations = relations(paymentAttempts, ({ one }) => ({
+  charge: one(charges, { fields: [paymentAttempts.chargeId], references: [charges.id] }),
+}));
+
 // ============================================================================
 // INSERT SCHEMAS & TYPES
 // ============================================================================
@@ -329,6 +432,10 @@ export const insertChargeLineItemSchema = createInsertSchema(chargeLineItems).om
 export const insertAdjustmentSchema = createInsertSchema(adjustments).omit({ id: true, createdAt: true });
 export const insertRefundSchema = createInsertSchema(refunds).omit({ id: true, createdAt: true });
 export const insertBookingSchema = createInsertSchema(bookings).omit({ id: true, createdAt: true });
+export const insertMembershipSchema = createInsertSchema(memberships).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertCreditBalanceSchema = createInsertSchema(creditBalances).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertCreditRedemptionSchema = createInsertSchema(creditRedemptions).omit({ id: true, createdAt: true });
+export const insertPaymentAttemptSchema = createInsertSchema(paymentAttempts).omit({ id: true, createdAt: true });
 
 export type InsertTenant = z.infer<typeof insertTenantSchema>;
 export type InsertBusinessEntity = z.infer<typeof insertBusinessEntitySchema>;
@@ -345,6 +452,10 @@ export type InsertChargeLineItem = z.infer<typeof insertChargeLineItemSchema>;
 export type InsertAdjustment = z.infer<typeof insertAdjustmentSchema>;
 export type InsertRefund = z.infer<typeof insertRefundSchema>;
 export type InsertBooking = z.infer<typeof insertBookingSchema>;
+export type InsertMembership = z.infer<typeof insertMembershipSchema>;
+export type InsertCreditBalance = z.infer<typeof insertCreditBalanceSchema>;
+export type InsertCreditRedemption = z.infer<typeof insertCreditRedemptionSchema>;
+export type InsertPaymentAttempt = z.infer<typeof insertPaymentAttemptSchema>;
 
 export type Tenant = typeof tenants.$inferSelect;
 export type BusinessEntity = typeof businessEntities.$inferSelect;
@@ -361,6 +472,10 @@ export type ChargeLineItem = typeof chargeLineItems.$inferSelect;
 export type Adjustment = typeof adjustments.$inferSelect;
 export type Refund = typeof refunds.$inferSelect;
 export type Booking = typeof bookings.$inferSelect;
+export type Membership = typeof memberships.$inferSelect;
+export type CreditBalance = typeof creditBalances.$inferSelect;
+export type CreditRedemption = typeof creditRedemptions.$inferSelect;
+export type PaymentAttempt = typeof paymentAttempts.$inferSelect;
 
 // Validation schemas for publish gating
 export const publishValidationSchema = z.object({

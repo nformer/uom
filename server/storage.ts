@@ -1,12 +1,15 @@
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
 import { db } from "./db";
 import {
   tenants, businessEntities, locations, users, categories, taxCategories, revenueCategories,
   offerings, offeringVersions, auditEvents, charges, chargeLineItems, adjustments, refunds, bookings,
+  memberships, creditBalances, creditRedemptions, paymentAttempts,
   type Tenant, type BusinessEntity, type Location, type User, type Category, type TaxCategory, type RevenueCategory,
   type Offering, type OfferingVersion, type AuditEvent, type Charge, type ChargeLineItem, type Adjustment, type Refund, type Booking,
+  type Membership, type CreditBalance, type CreditRedemption, type PaymentAttempt,
   type InsertTenant, type InsertBusinessEntity, type InsertLocation, type InsertUser, type InsertCategory, type InsertTaxCategory, type InsertRevenueCategory,
-  type InsertOffering, type InsertOfferingVersion, type InsertAuditEvent, type InsertCharge, type InsertChargeLineItem, type InsertAdjustment, type InsertRefund, type InsertBooking
+  type InsertOffering, type InsertOfferingVersion, type InsertAuditEvent, type InsertCharge, type InsertChargeLineItem, type InsertAdjustment, type InsertRefund, type InsertBooking,
+  type InsertMembership, type InsertCreditBalance, type InsertCreditRedemption, type InsertPaymentAttempt
 } from "@shared/schema";
 
 export interface IStorage {
@@ -87,6 +90,39 @@ export interface IStorage {
   // Bookings
   getBookings(tenantId: string): Promise<Booking[]>;
   createBooking(data: InsertBooking): Promise<Booking>;
+
+  // Memberships (EB-REQ-001, EB-REQ-002)
+  getMemberships(tenantId: string): Promise<Membership[]>;
+  getMembership(id: string): Promise<Membership | undefined>;
+  createMembership(data: InsertMembership): Promise<Membership>;
+  updateMembership(id: string, data: Partial<InsertMembership>): Promise<Membership | undefined>;
+
+  // Credit Balances (EB-REQ-003, EB-REQ-004)
+  getCreditBalances(tenantId: string): Promise<CreditBalance[]>;
+  getCreditBalancesByCustomer(tenantId: string, customerEmail: string): Promise<CreditBalance[]>;
+  getCreditBalance(id: string): Promise<CreditBalance | undefined>;
+  createCreditBalance(data: InsertCreditBalance): Promise<CreditBalance>;
+  updateCreditBalance(id: string, data: Partial<InsertCreditBalance>): Promise<CreditBalance | undefined>;
+
+  // Credit Redemptions
+  getCreditRedemptions(creditBalanceId: string): Promise<CreditRedemption[]>;
+  createCreditRedemption(data: InsertCreditRedemption): Promise<CreditRedemption>;
+
+  // Payment Attempts (FRD-B-REQ-002)
+  getPaymentAttempts(chargeId: string): Promise<PaymentAttempt[]>;
+  createPaymentAttempt(data: InsertPaymentAttempt): Promise<PaymentAttempt>;
+  updatePaymentAttempt(id: string, data: Partial<InsertPaymentAttempt>): Promise<PaymentAttempt | undefined>;
+
+  // Closeout/Reconciliation (FRD-B-REQ-005)
+  getCloseoutSummary(tenantId: string, locationId?: string, date?: string): Promise<{
+    totalCharges: number;
+    totalRefunds: number;
+    totalAdjustments: number;
+    paidAmount: number;
+    unpaidAmount: number;
+    payLaterCount: number;
+    compCount: number;
+  }>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -326,6 +362,121 @@ export class DatabaseStorage implements IStorage {
   async createBooking(data: InsertBooking): Promise<Booking> {
     const [booking] = await db.insert(bookings).values(data).returning();
     return booking;
+  }
+
+  // Memberships (EB-REQ-001, EB-REQ-002)
+  async getMemberships(tenantId: string): Promise<Membership[]> {
+    return db.select().from(memberships).where(eq(memberships.tenantId, tenantId)).orderBy(desc(memberships.createdAt));
+  }
+
+  async getMembership(id: string): Promise<Membership | undefined> {
+    const [membership] = await db.select().from(memberships).where(eq(memberships.id, id));
+    return membership;
+  }
+
+  async createMembership(data: InsertMembership): Promise<Membership> {
+    const [membership] = await db.insert(memberships).values(data).returning();
+    return membership;
+  }
+
+  async updateMembership(id: string, data: Partial<InsertMembership>): Promise<Membership | undefined> {
+    const [membership] = await db.update(memberships).set({ ...data, updatedAt: new Date() }).where(eq(memberships.id, id)).returning();
+    return membership;
+  }
+
+  // Credit Balances (EB-REQ-003, EB-REQ-004)
+  async getCreditBalances(tenantId: string): Promise<CreditBalance[]> {
+    return db.select().from(creditBalances).where(eq(creditBalances.tenantId, tenantId)).orderBy(desc(creditBalances.createdAt));
+  }
+
+  async getCreditBalancesByCustomer(tenantId: string, customerEmail: string): Promise<CreditBalance[]> {
+    return db.select().from(creditBalances)
+      .where(and(eq(creditBalances.tenantId, tenantId), eq(creditBalances.customerEmail, customerEmail), eq(creditBalances.isActive, true)))
+      .orderBy(desc(creditBalances.createdAt));
+  }
+
+  async getCreditBalance(id: string): Promise<CreditBalance | undefined> {
+    const [balance] = await db.select().from(creditBalances).where(eq(creditBalances.id, id));
+    return balance;
+  }
+
+  async createCreditBalance(data: InsertCreditBalance): Promise<CreditBalance> {
+    const [balance] = await db.insert(creditBalances).values(data).returning();
+    return balance;
+  }
+
+  async updateCreditBalance(id: string, data: Partial<InsertCreditBalance>): Promise<CreditBalance | undefined> {
+    const [balance] = await db.update(creditBalances).set({ ...data, updatedAt: new Date() }).where(eq(creditBalances.id, id)).returning();
+    return balance;
+  }
+
+  // Credit Redemptions
+  async getCreditRedemptions(creditBalanceId: string): Promise<CreditRedemption[]> {
+    return db.select().from(creditRedemptions).where(eq(creditRedemptions.creditBalanceId, creditBalanceId)).orderBy(desc(creditRedemptions.createdAt));
+  }
+
+  async createCreditRedemption(data: InsertCreditRedemption): Promise<CreditRedemption> {
+    const [redemption] = await db.insert(creditRedemptions).values(data).returning();
+    return redemption;
+  }
+
+  // Payment Attempts (FRD-B-REQ-002)
+  async getPaymentAttempts(chargeId: string): Promise<PaymentAttempt[]> {
+    return db.select().from(paymentAttempts).where(eq(paymentAttempts.chargeId, chargeId)).orderBy(desc(paymentAttempts.createdAt));
+  }
+
+  async createPaymentAttempt(data: InsertPaymentAttempt): Promise<PaymentAttempt> {
+    const [attempt] = await db.insert(paymentAttempts).values(data).returning();
+    return attempt;
+  }
+
+  async updatePaymentAttempt(id: string, data: Partial<InsertPaymentAttempt>): Promise<PaymentAttempt | undefined> {
+    const [attempt] = await db.update(paymentAttempts).set(data).where(eq(paymentAttempts.id, id)).returning();
+    return attempt;
+  }
+
+  // Closeout/Reconciliation (FRD-B-REQ-005)
+  async getCloseoutSummary(tenantId: string, locationId?: string, date?: string): Promise<{
+    totalCharges: number;
+    totalRefunds: number;
+    totalAdjustments: number;
+    paidAmount: number;
+    unpaidAmount: number;
+    payLaterCount: number;
+    compCount: number;
+  }> {
+    let chargesQuery = db.select().from(charges).where(eq(charges.tenantId, tenantId));
+    
+    if (locationId) {
+      chargesQuery = db.select().from(charges).where(and(eq(charges.tenantId, tenantId), eq(charges.locationId, locationId)));
+    }
+    
+    const allCharges = await chargesQuery;
+    const filteredCharges = date 
+      ? allCharges.filter(c => c.committedAt && c.committedAt.toISOString().split('T')[0] === date)
+      : allCharges;
+    
+    const committedCharges = filteredCharges.filter(c => c.status !== 'quoted');
+    
+    let totalRefunds = 0;
+    let totalAdjustments = 0;
+    
+    for (const charge of committedCharges) {
+      const chargeRefunds = await this.getRefunds(charge.id);
+      const chargeAdjustments = await this.getAdjustments(charge.id);
+      totalRefunds += chargeRefunds.reduce((sum, r) => sum + parseFloat(r.amount), 0);
+      totalAdjustments += chargeAdjustments.reduce((sum, a) => sum + parseFloat(a.amount), 0);
+    }
+    
+    return {
+      totalCharges: committedCharges.reduce((sum, c) => sum + parseFloat(c.total), 0),
+      totalRefunds,
+      totalAdjustments,
+      paidAmount: committedCharges.reduce((sum, c) => sum + parseFloat(c.paidAmount), 0),
+      unpaidAmount: committedCharges.filter(c => c.status === 'unpaid' || c.isPayLater).reduce((sum, c) => sum + parseFloat(c.total) - parseFloat(c.paidAmount), 0),
+      payLaterCount: committedCharges.filter(c => c.isPayLater).length,
+      compCount: committedCharges.filter(c => c.isComp).length,
+    };
   }
 }
 

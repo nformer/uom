@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { ShoppingCart, Plus, Minus, CreditCard, Clock, Gift, X } from "lucide-react";
+import { ShoppingCart, Plus, Minus, CreditCard, Clock, Gift, X, Coins } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -23,7 +24,7 @@ import {
 import { useTenant } from "@/lib/tenant-context";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import type { OfferingVersion } from "@shared/schema";
+import type { OfferingVersion, CreditBalance } from "@shared/schema";
 
 interface CartItem {
   version: OfferingVersion;
@@ -42,6 +43,9 @@ export default function POSPage() {
   const [compReason, setCompReason] = useState("");
   const [showReceipt, setShowReceipt] = useState(false);
   const [lastCharge, setLastCharge] = useState<any>(null);
+  const [useCredits, setUseCredits] = useState(false);
+  const [selectedCreditBalanceId, setSelectedCreditBalanceId] = useState<string>("");
+  const [creditsToUse, setCreditsToUse] = useState<number>(0);
 
   const { data: catalog = [], isLoading } = useQuery<OfferingVersion[]>({
     queryKey: ["/api/tenants", currentTenant?.id, "catalog", "pos", currentLocation?.id],
@@ -52,6 +56,20 @@ export default function POSPage() {
     },
     enabled: !!currentTenant && !!currentLocation,
   });
+  
+  // Fetch customer credit balances when email is provided (EB-REQ-004)
+  const { data: customerCreditBalances = [] } = useQuery<CreditBalance[]>({
+    queryKey: ["/api/tenants", currentTenant?.id, "credit-balances", "customer", customerEmail],
+    queryFn: async () => {
+      if (!customerEmail) return [];
+      const res = await fetch(`/api/tenants/${currentTenant?.id}/credit-balances/customer/${encodeURIComponent(customerEmail)}`);
+      if (!res.ok) return [];
+      return res.json();
+    },
+    enabled: !!currentTenant && !!customerEmail,
+  });
+  
+  const activeCredits = customerCreditBalances.filter((cb: CreditBalance) => cb.isActive && cb.remainingCredits > 0);
 
   const quoteMutation = useMutation({
     mutationFn: async () => {
@@ -84,7 +102,94 @@ export default function POSPage() {
       });
       return res.json();
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      // Apply credit redemption if selected (EB-REQ-004)
+      // Credits are tied to specific charge line items for proper linkage
+      if (useCredits && selectedCreditBalanceId && creditsToUse > 0) {
+        try {
+          // Fetch line items if not returned by commit (ensure data is complete)
+          let lineItems = data.lineItems;
+          if (!lineItems || lineItems.length === 0) {
+            const lineItemsRes = await fetch(`/api/charges/${data.id}/line-items`);
+            if (lineItemsRes.ok) {
+              lineItems = await lineItemsRes.json();
+            }
+          }
+          
+          if (lineItems && lineItems.length > 0) {
+            // Find credit-eligible line items (classes, appointments only)
+            const creditEligibleTypes = ["class", "appointment"];
+            const eligibleLineItems = lineItems.filter((li: any) => {
+              const cartItem = cart.find(c => c.version.id === li.offeringVersionId);
+              return cartItem && creditEligibleTypes.includes(cartItem.version.type);
+            });
+            
+            if (eligibleLineItems.length > 0) {
+              // Calculate total eligible quantity across all eligible line items
+              const totalEligibleQty = eligibleLineItems.reduce((sum: number, li: any) => sum + li.quantity, 0);
+              const creditsToApply = Math.min(creditsToUse, totalEligibleQty);
+              
+              // Redeem credits across eligible line items until exhausted (EB-REQ-004)
+              let remainingCredits = creditsToApply;
+              let totalRedeemed = 0;
+              
+              for (const lineItem of eligibleLineItems) {
+                if (remainingCredits <= 0) break;
+                
+                const creditsForThisItem = Math.min(remainingCredits, lineItem.quantity);
+                
+                await apiRequest("POST", `/api/credit-balances/${selectedCreditBalanceId}/redeem`, {
+                  creditsUsed: creditsForThisItem,
+                  chargeId: data.id,
+                  chargeLineItemId: lineItem.id,
+                  redeemedOfferingVersionId: lineItem.offeringVersionId,
+                });
+                
+                remainingCredits -= creditsForThisItem;
+                totalRedeemed += creditsForThisItem;
+              }
+              
+              if (totalRedeemed > 0) {
+                toast({ title: "Credits applied", description: `${totalRedeemed} credits redeemed across ${eligibleLineItems.length} item(s)` });
+              }
+              
+              if (creditsToUse > totalEligibleQty) {
+                toast({ title: "Partial credit application", description: `Only ${totalEligibleQty} eligible units available; ${creditsToUse - totalEligibleQty} credits not applied`, variant: "default" });
+              }
+            } else {
+              toast({ title: "No credit-eligible items", description: "Credits can only be applied to classes and appointments", variant: "destructive" });
+            }
+          } else {
+            toast({ title: "Cannot apply credits", description: "No line items found for this charge", variant: "destructive" });
+          }
+        } catch (e: any) {
+          toast({ title: "Credit redemption failed", description: e.message || "Credits could not be applied", variant: "destructive" });
+        }
+      }
+      
+      // Auto-create memberships and credit balances for relevant offering types (EB-REQ-001, EB-REQ-003)
+      for (const item of cart) {
+        if (item.version.type === "membership") {
+          await apiRequest("POST", `/api/tenants/${currentTenant?.id}/memberships`, {
+            customerName: customerName || "Walk-in Customer",
+            customerEmail: customerEmail || undefined,
+            offeringVersionId: item.version.id,
+            chargeId: data.id,
+          });
+        } else if (item.version.type === "package") {
+          const credits = item.version.moduleConfig && typeof item.version.moduleConfig === 'object' && 'credits' in item.version.moduleConfig 
+            ? (item.version.moduleConfig as any).credits 
+            : item.quantity * 10;
+          await apiRequest("POST", `/api/tenants/${currentTenant?.id}/credit-balances`, {
+            customerName: customerName || "Walk-in Customer",
+            customerEmail: customerEmail || undefined,
+            offeringVersionId: item.version.id,
+            chargeId: data.id,
+            initialCredits: credits,
+          });
+        }
+      }
+      
       setLastCharge(data);
       setShowReceipt(true);
       setCart([]);
@@ -93,7 +198,12 @@ export default function POSPage() {
       setIsPayLater(false);
       setIsComp(false);
       setCompReason("");
+      setUseCredits(false);
+      setSelectedCreditBalanceId("");
+      setCreditsToUse(0);
       queryClient.invalidateQueries({ queryKey: ["/api/tenants", currentTenant?.id, "charges"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/tenants", currentTenant?.id, "memberships"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/tenants", currentTenant?.id, "credit-balances"] });
       toast({ title: "Sale completed", description: `Charge #${data.id.slice(0, 8)} committed` });
     },
   });
@@ -236,7 +346,70 @@ export default function POSPage() {
                 <Label>Customer Name</Label>
                 <Input value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="Optional" data-testid="input-customer-name" />
               </div>
-              <div className="flex items-center justify-between">
+              <div className="space-y-2">
+                <Label>Customer Email</Label>
+                <Input value={customerEmail} onChange={(e) => setCustomerEmail(e.target.value)} placeholder="For credit lookup" data-testid="input-customer-email" />
+              </div>
+              
+              {/* Credit redemption section (EB-REQ-004) */}
+              {activeCredits.length > 0 && (
+                <div className="p-3 bg-muted/50 rounded-md space-y-2">
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      id="use-credits"
+                      checked={useCredits}
+                      onCheckedChange={(checked) => {
+                        setUseCredits(!!checked);
+                        if (!checked) {
+                          setSelectedCreditBalanceId("");
+                          setCreditsToUse(0);
+                        }
+                      }}
+                      data-testid="checkbox-use-credits"
+                    />
+                    <Label htmlFor="use-credits" className="flex items-center gap-1">
+                      <Coins className="w-4 h-4" />
+                      Apply Credits
+                    </Label>
+                  </div>
+                  {useCredits && (
+                    <div className="space-y-2 pl-6">
+                      <Select value={selectedCreditBalanceId} onValueChange={(v) => {
+                        setSelectedCreditBalanceId(v);
+                        const bal = activeCredits.find((c: CreditBalance) => c.id === v);
+                        setCreditsToUse(bal ? Math.min(bal.remainingCredits, cart.length) : 0);
+                      }}>
+                        <SelectTrigger data-testid="select-credit-balance">
+                          <SelectValue placeholder="Select credit pack" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {activeCredits.map((cb: CreditBalance) => (
+                            <SelectItem key={cb.id} value={cb.id}>
+                              {cb.customerName} - {cb.remainingCredits} credits
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {selectedCreditBalanceId && (
+                        <div className="flex items-center gap-2">
+                          <Label>Credits to use:</Label>
+                          <Input
+                            type="number"
+                            min={1}
+                            max={activeCredits.find((c: CreditBalance) => c.id === selectedCreditBalanceId)?.remainingCredits || 1}
+                            value={creditsToUse}
+                            onChange={(e) => setCreditsToUse(parseInt(e.target.value) || 0)}
+                            className="w-20"
+                            data-testid="input-credits-to-use"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-lg font-semibold">Total</span>
                 <span className="text-2xl font-bold" data-testid="text-cart-total">${cartTotal.toFixed(2)}</span>
               </div>

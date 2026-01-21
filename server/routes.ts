@@ -2,7 +2,55 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { z } from "zod";
-import { publishValidationSchema, type OfferingVersion } from "@shared/schema";
+import { 
+  publishValidationSchema, 
+  type OfferingVersion,
+  membershipStatusEnum,
+  insertMembershipSchema,
+  insertCreditBalanceSchema,
+  insertCreditRedemptionSchema,
+} from "@shared/schema";
+
+// Validation schemas derived from createInsertSchema (Epic B routes)
+// Membership create: extend insertMembershipSchema, require customerName & offeringVersionId
+const membershipCreateSchema = insertMembershipSchema
+  .pick({ customerName: true, customerEmail: true, customerId: true, offeringVersionId: true, chargeId: true })
+  .extend({
+    customerName: z.string().min(1, "Customer name is required"),
+    offeringVersionId: z.string().min(1, "Offering version ID is required"),
+  });
+
+// Membership status update schema using shared enum
+const membershipUpdateSchema = z.object({
+  status: z.enum(membershipStatusEnum, { errorMap: () => ({ message: "Status must be one of: active, past_due, frozen, cancelled" }) }),
+  reason: z.string().optional(),
+  actorId: z.string().optional(),
+}).refine((data) => {
+  if (["frozen", "cancelled", "past_due"].includes(data.status) && !data.reason) {
+    return false;
+  }
+  return true;
+}, { message: "Reason is required for frozen, cancelled, or past_due status" });
+
+// Credit balance create: derived from insertCreditBalanceSchema
+const creditBalanceCreateSchema = insertCreditBalanceSchema
+  .pick({ customerName: true, customerEmail: true, customerId: true, offeringVersionId: true, chargeId: true, initialCredits: true, expiresAt: true })
+  .extend({
+    customerName: z.string().min(1, "Customer name is required"),
+    offeringVersionId: z.string().min(1, "Offering version ID is required"),
+    initialCredits: z.number().int().min(0, "Initial credits must be a non-negative integer"),
+  });
+
+// Credit redemption: derived from insertCreditRedemptionSchema
+// chargeLineItemId and redeemedOfferingVersionId are required for proper linkage (EB-REQ-004)
+const creditRedemptionSchema = insertCreditRedemptionSchema
+  .pick({ creditsUsed: true, chargeId: true, chargeLineItemId: true, redeemedOfferingVersionId: true })
+  .extend({
+    creditsUsed: z.number().int().positive("Credits used must be a positive integer"),
+    chargeId: z.string().min(1, "Charge ID is required"),
+    chargeLineItemId: z.string().min(1, "Charge line item ID is required for credit redemption"),
+    redeemedOfferingVersionId: z.string().min(1, "Redeemed offering version ID is required for credit redemption"),
+  });
 
 // Shared helper function for computing publish warnings (EA-REQ-009)
 async function computePublishWarnings(version: OfferingVersion): Promise<{ field: string; message: string }[]> {
@@ -708,6 +756,19 @@ export async function registerRoutes(
       res.status(500).json({ error: "Failed to fetch charge" });
     }
   });
+  
+  // Get line items for a charge (for credit redemption lookup)
+  app.get("/api/charges/:id/line-items", async (req, res) => {
+    try {
+      const charge = await storage.getCharge(req.params.id);
+      if (!charge) return res.status(404).json({ error: "Charge not found" });
+      
+      const lineItems = await storage.getChargeLineItems(charge.id);
+      res.json(lineItems);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch line items" });
+    }
+  });
 
   // Quote - create a quoted charge (deterministic line items)
   app.post("/api/tenants/:tenantId/charges/quote", async (req, res) => {
@@ -962,6 +1023,417 @@ export async function registerRoutes(
       res.json(booking);
     } catch (error) {
       res.status(500).json({ error: "Failed to create booking" });
+    }
+  });
+
+  // ============================================================================
+  // MEMBERSHIPS (EB-REQ-001, EB-REQ-002)
+  // ============================================================================
+
+  // Get memberships for tenant
+  app.get("/api/tenants/:tenantId/memberships", async (req, res) => {
+    try {
+      const memberships = await storage.getMemberships(req.params.tenantId);
+      res.json(memberships);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get memberships" });
+    }
+  });
+
+  // Get single membership
+  app.get("/api/memberships/:id", async (req, res) => {
+    try {
+      const membership = await storage.getMembership(req.params.id);
+      if (!membership) return res.status(404).json({ error: "Membership not found" });
+      res.json(membership);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get membership" });
+    }
+  });
+
+  // Create membership (when selling a membership offering)
+  app.post("/api/tenants/:tenantId/memberships", async (req, res) => {
+    try {
+      // Zod validation
+      const parseResult = membershipCreateSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        return res.status(400).json({ error: parseResult.error.errors[0].message });
+      }
+      const { customerName, customerEmail, offeringVersionId, chargeId, customerId } = parseResult.data;
+      
+      const membership = await storage.createMembership({
+        tenantId: req.params.tenantId,
+        customerName,
+        customerEmail,
+        customerId,
+        offeringVersionId,
+        chargeId,
+        status: "active",
+        startDate: new Date(),
+      });
+
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "membership.created",
+        entityType: "membership",
+        entityId: membership.id,
+        afterSnapshot: membership,
+        reason: "Membership sold",
+      });
+
+      res.json(membership);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create membership" });
+    }
+  });
+
+  // Update membership status (freeze, cancel, etc.)
+  app.patch("/api/memberships/:id", async (req, res) => {
+    try {
+      const membership = await storage.getMembership(req.params.id);
+      if (!membership) return res.status(404).json({ error: "Membership not found" });
+
+      // Zod validation
+      const parseResult = membershipUpdateSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        return res.status(400).json({ error: parseResult.error.errors[0].message });
+      }
+      const { status, reason, actorId } = parseResult.data;
+      
+      const updates: any = { status };
+      
+      if (status === "frozen") {
+        updates.frozenAt = new Date();
+        updates.frozenReason = reason;
+      } else if (status === "cancelled") {
+        updates.cancelledAt = new Date();
+        updates.cancelReason = reason;
+      } else if (status === "past_due") {
+        updates.pastDueAt = new Date();
+        updates.pastDueReason = reason;
+      }
+
+      const updated = await storage.updateMembership(req.params.id, updates);
+
+      await storage.createAuditEvent({
+        tenantId: membership.tenantId,
+        eventType: `membership.${status}`,
+        entityType: "membership",
+        entityId: membership.id,
+        beforeSnapshot: { status: membership.status },
+        afterSnapshot: updated,
+        reason,
+        actorId,
+      });
+
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update membership" });
+    }
+  });
+
+  // ============================================================================
+  // CREDIT BALANCES / PACKS (EB-REQ-003, EB-REQ-004)
+  // ============================================================================
+
+  // Get credit balances for tenant
+  app.get("/api/tenants/:tenantId/credit-balances", async (req, res) => {
+    try {
+      const balances = await storage.getCreditBalances(req.params.tenantId);
+      res.json(balances);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get credit balances" });
+    }
+  });
+
+  // Get customer's credit balances
+  app.get("/api/tenants/:tenantId/credit-balances/customer/:email", async (req, res) => {
+    try {
+      const balances = await storage.getCreditBalancesByCustomer(req.params.tenantId, req.params.email);
+      res.json(balances);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get customer credit balances" });
+    }
+  });
+
+  // Get single credit balance
+  app.get("/api/credit-balances/:id", async (req, res) => {
+    try {
+      const balance = await storage.getCreditBalance(req.params.id);
+      if (!balance) return res.status(404).json({ error: "Credit balance not found" });
+      
+      const redemptions = await storage.getCreditRedemptions(balance.id);
+      res.json({ ...balance, redemptions });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get credit balance" });
+    }
+  });
+
+  // Create credit balance (when selling a package/credit pack)
+  app.post("/api/tenants/:tenantId/credit-balances", async (req, res) => {
+    try {
+      // Zod validation
+      const parseResult = creditBalanceCreateSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        return res.status(400).json({ error: parseResult.error.errors[0].message });
+      }
+      const { customerName, customerEmail, customerId, offeringVersionId, chargeId, initialCredits, expiresAt } = parseResult.data;
+      
+      const balance = await storage.createCreditBalance({
+        tenantId: req.params.tenantId,
+        customerName,
+        customerEmail,
+        customerId,
+        offeringVersionId,
+        chargeId,
+        initialCredits,
+        remainingCredits: initialCredits,
+        expiresAt: expiresAt ? new Date(expiresAt) : undefined,
+      });
+
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "credit_balance.created",
+        entityType: "credit_balance",
+        entityId: balance.id,
+        afterSnapshot: balance,
+        reason: "Credit pack sold",
+      });
+
+      res.json(balance);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create credit balance" });
+    }
+  });
+
+  // Redeem credits (EB-REQ-004: overdraft prevention)
+  app.post("/api/credit-balances/:id/redeem", async (req, res) => {
+    try {
+      const balance = await storage.getCreditBalance(req.params.id);
+      if (!balance) return res.status(404).json({ error: "Credit balance not found" });
+
+      // Zod validation
+      const parseResult = creditRedemptionSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        return res.status(400).json({ error: parseResult.error.errors[0].message });
+      }
+      const { creditsUsed, chargeId, chargeLineItemId, redeemedOfferingVersionId } = parseResult.data;
+      
+      // Server-side validation: verify charge exists
+      const charge = await storage.getCharge(chargeId);
+      if (!charge) {
+        return res.status(400).json({ error: "Charge not found" });
+      }
+      
+      // Server-side validation: verify line item exists and is credit-eligible (EB-REQ-004)
+      // Both chargeLineItemId and redeemedOfferingVersionId are now required by schema
+      const lineItems = await storage.getChargeLineItems(chargeId);
+      const lineItem = lineItems.find(li => li.id === chargeLineItemId);
+      if (!lineItem) {
+        return res.status(400).json({ error: "Charge line item not found on this charge" });
+      }
+      
+      // Verify line item's offering version matches the provided redeemedOfferingVersionId
+      if (lineItem.offeringVersionId !== redeemedOfferingVersionId) {
+        return res.status(400).json({ 
+          error: "Redeemed offering version does not match the charge line item's offering" 
+        });
+      }
+      
+      // Verify offering type is credit-eligible (class, appointment)
+      const version = await storage.getOfferingVersion(redeemedOfferingVersionId);
+      if (!version) {
+        return res.status(400).json({ error: "Offering version not found" });
+      }
+      
+      const creditEligibleTypes = ["class", "appointment"];
+      if (!creditEligibleTypes.includes(version.type)) {
+        return res.status(400).json({ 
+          error: `Credits cannot be applied to ${version.type} offerings. Only classes and appointments are eligible.` 
+        });
+      }
+      
+      // Ensure credits don't exceed line item quantity
+      if (creditsUsed > lineItem.quantity) {
+        return res.status(400).json({ 
+          error: `Credits used (${creditsUsed}) cannot exceed line item quantity (${lineItem.quantity})` 
+        });
+      }
+
+      // Overdraft prevention
+      if (creditsUsed > balance.remainingCredits) {
+        return res.status(400).json({ 
+          error: "Insufficient credits",
+          available: balance.remainingCredits,
+          requested: creditsUsed
+        });
+      }
+
+      // Create redemption record
+      const redemption = await storage.createCreditRedemption({
+        creditBalanceId: balance.id,
+        chargeId,
+        chargeLineItemId,
+        creditsUsed,
+        redeemedOfferingVersionId,
+      });
+
+      // Update remaining balance
+      const newRemaining = balance.remainingCredits - creditsUsed;
+      await storage.updateCreditBalance(balance.id, {
+        remainingCredits: newRemaining,
+        isActive: newRemaining > 0,
+      });
+
+      await storage.createAuditEvent({
+        tenantId: balance.tenantId,
+        eventType: "credit_balance.redeemed",
+        entityType: "credit_balance",
+        entityId: balance.id,
+        beforeSnapshot: { remainingCredits: balance.remainingCredits },
+        afterSnapshot: { remainingCredits: newRemaining, redemption },
+        reason: `Redeemed ${creditsUsed} credits`,
+      });
+
+      res.json({ ...redemption, remainingCredits: newRemaining });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to redeem credits" });
+    }
+  });
+
+  // ============================================================================
+  // PAYMENT ATTEMPTS (FRD-B-REQ-002: Tokenization-only)
+  // ============================================================================
+
+  // Get payment attempts for charge
+  app.get("/api/charges/:chargeId/payment-attempts", async (req, res) => {
+    try {
+      const attempts = await storage.getPaymentAttempts(req.params.chargeId);
+      res.json(attempts);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get payment attempts" });
+    }
+  });
+
+  // Record payment attempt (no raw card data - tokenization only)
+  app.post("/api/charges/:chargeId/payment-attempts", async (req, res) => {
+    try {
+      const charge = await storage.getCharge(req.params.chargeId);
+      if (!charge) return res.status(404).json({ error: "Charge not found" });
+
+      const { amount, paymentMethod, providerRef, status, attemptedBy } = req.body;
+
+      // PCI compliance: ensure no raw card data
+      if (req.body.cardNumber || req.body.cvv || req.body.pan) {
+        return res.status(400).json({ 
+          error: "Raw card data not permitted. Use tokenized payment references only.",
+          pciViolation: true
+        });
+      }
+
+      const attempt = await storage.createPaymentAttempt({
+        chargeId: charge.id,
+        amount,
+        paymentMethod,
+        providerRef,
+        status: status || "pending",
+        attemptedBy,
+      });
+
+      await storage.createAuditEvent({
+        tenantId: charge.tenantId,
+        eventType: `payment.${status || "attempted"}`,
+        entityType: "payment_attempt",
+        entityId: attempt.id,
+        afterSnapshot: { chargeId: charge.id, amount, paymentMethod, providerRef, status },
+        reason: `Payment ${status || "attempted"}`,
+        actorId: attemptedBy,
+      });
+
+      // Update charge payment status if successful
+      if (status === "succeeded") {
+        const newPaidAmount = parseFloat(charge.paidAmount) + parseFloat(amount);
+        const chargeTotal = parseFloat(charge.total);
+        
+        await storage.updateCharge(charge.id, {
+          paidAmount: newPaidAmount.toString(),
+          status: newPaidAmount >= chargeTotal ? "paid" : "partial",
+        });
+      }
+
+      res.json(attempt);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to record payment attempt" });
+    }
+  });
+
+  // ============================================================================
+  // CLOSEOUT / RECONCILIATION (FRD-B-REQ-005)
+  // ============================================================================
+
+  // Get closeout summary
+  app.get("/api/tenants/:tenantId/closeout", async (req, res) => {
+    try {
+      const { locationId, date } = req.query;
+      const summary = await storage.getCloseoutSummary(
+        req.params.tenantId,
+        locationId as string | undefined,
+        date as string | undefined
+      );
+      res.json(summary);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get closeout summary" });
+    }
+  });
+
+  // Get detailed closeout with charges breakdown
+  app.get("/api/tenants/:tenantId/closeout/details", async (req, res) => {
+    try {
+      const { locationId, date } = req.query;
+      
+      // Get all charges for the tenant/location
+      let allCharges = await storage.getCharges(req.params.tenantId);
+      
+      if (locationId) {
+        allCharges = allCharges.filter(c => c.locationId === locationId);
+      }
+      
+      if (date) {
+        allCharges = allCharges.filter(c => 
+          c.committedAt && c.committedAt.toISOString().split('T')[0] === date
+        );
+      }
+      
+      const committedCharges = allCharges.filter(c => c.status !== 'quoted');
+      
+      // Get refunds and adjustments for each charge
+      const chargesWithDetails = await Promise.all(committedCharges.map(async (charge) => {
+        const refunds = await storage.getRefunds(charge.id);
+        const adjustments = await storage.getAdjustments(charge.id);
+        const paymentAttempts = await storage.getPaymentAttempts(charge.id);
+        return {
+          ...charge,
+          refunds,
+          adjustments,
+          paymentAttempts,
+          totalRefunded: refunds.reduce((sum, r) => sum + parseFloat(r.amount), 0),
+          totalAdjusted: adjustments.reduce((sum, a) => sum + parseFloat(a.amount), 0),
+        };
+      }));
+
+      const summary = await storage.getCloseoutSummary(
+        req.params.tenantId,
+        locationId as string | undefined,
+        date as string | undefined
+      );
+
+      res.json({
+        summary,
+        charges: chargesWithDetails,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get closeout details" });
     }
   });
 

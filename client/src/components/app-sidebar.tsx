@@ -1,7 +1,7 @@
 import { Link, useLocation } from "wouter";
 import {
   Package, FileText, Tags, DollarSign, Receipt, ClipboardList, 
-  ShoppingCart, Building2, History, Settings
+  ShoppingCart, Building2, History, Settings, Users, CreditCard, Calculator
 } from "lucide-react";
 import {
   Sidebar,
@@ -36,6 +36,9 @@ const commerceItems = [
   { title: "POS Catalog", url: "/pos", icon: ShoppingCart },
   { title: "Charges", url: "/charges", icon: FileText },
   { title: "Bookings", url: "/bookings", icon: ClipboardList },
+  { title: "Memberships", url: "/memberships", icon: Users },
+  { title: "Credit Packs", url: "/credit-packs", icon: CreditCard },
+  { title: "Closeout", url: "/closeout", icon: Calculator },
 ];
 
 const governanceItems = [
