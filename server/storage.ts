@@ -200,6 +200,7 @@ export interface IStorage {
 
   // Epic D: Policy Rules
   getPolicyRules(policyPackId: string): Promise<PolicyRule[]>;
+  getPolicyRulesByTenant(tenantId: string): Promise<PolicyRule[]>;
   createPolicyRule(data: InsertPolicyRule): Promise<PolicyRule>;
   updatePolicyRule(id: string, data: Partial<InsertPolicyRule>): Promise<PolicyRule | undefined>;
   deletePolicyRule(id: string): Promise<void>;
@@ -803,6 +804,25 @@ export class DatabaseStorage implements IStorage {
   // Epic D: Policy Rules
   async getPolicyRules(policyPackId: string): Promise<PolicyRule[]> {
     return db.select().from(policyRules).where(eq(policyRules.policyPackId, policyPackId)).orderBy(policyRules.priority);
+  }
+
+  async getPolicyRulesByTenant(tenantId: string): Promise<PolicyRule[]> {
+    return db.select({ 
+      id: policyRules.id,
+      policyPackId: policyRules.policyPackId,
+      ruleType: policyRules.ruleType,
+      name: policyRules.name,
+      description: policyRules.description,
+      conditionHoursBeforeStart: policyRules.conditionHoursBeforeStart,
+      outcomeType: policyRules.outcomeType,
+      outcomeAmount: policyRules.outcomeAmount,
+      outcomePercentage: policyRules.outcomePercentage,
+      outcomeCredits: policyRules.outcomeCredits,
+      messageTemplate: policyRules.messageTemplate,
+      priority: policyRules.priority,
+      isActive: policyRules.isActive,
+      createdAt: policyRules.createdAt,
+    }).from(policyRules).innerJoin(policyPacks, eq(policyRules.policyPackId, policyPacks.id)).where(eq(policyPacks.tenantId, tenantId)).orderBy(policyRules.priority);
   }
 
   async createPolicyRule(data: InsertPolicyRule): Promise<PolicyRule> {

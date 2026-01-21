@@ -2475,11 +2475,40 @@ export async function registerRoutes(
         status: "scheduled",
       });
       
+      // Create bookings first (required for attendance records)
+      const booking1 = await storage.createBooking({
+        tenantId: tenant1.id,
+        locationId: loc1.id,
+        offeringVersionId: classOffering.currentVersionId,
+        customerEmail: "jane@example.com",
+        customerName: "Jane Smith",
+        scheduledAt: tomorrow,
+        status: "confirmed",
+      });
+      const booking2 = await storage.createBooking({
+        tenantId: tenant1.id,
+        locationId: loc1.id,
+        offeringVersionId: classOffering.currentVersionId,
+        customerEmail: "bob@example.com",
+        customerName: "Bob Johnson",
+        scheduledAt: tomorrow,
+        status: "confirmed",
+      });
+      const booking3 = await storage.createBooking({
+        tenantId: tenant1.id,
+        locationId: loc1.id,
+        offeringVersionId: classOffering.currentVersionId,
+        customerEmail: "alice@example.com",
+        customerName: "Alice Williams",
+        scheduledAt: tomorrow,
+        status: "confirmed",
+      });
+      
       // Create attendance records
       await storage.createAttendanceRecord({
         tenantId: tenant1.id,
         sessionInstanceId: instance1.id,
-        bookingId: "demo-booking-1",
+        bookingId: booking1.id,
         customerName: "Jane Smith",
         customerEmail: "jane@example.com",
         status: "booked",
@@ -2487,7 +2516,7 @@ export async function registerRoutes(
       await storage.createAttendanceRecord({
         tenantId: tenant1.id,
         sessionInstanceId: instance1.id,
-        bookingId: "demo-booking-2",
+        bookingId: booking2.id,
         customerName: "Bob Johnson",
         customerEmail: "bob@example.com",
         status: "booked",
@@ -2495,7 +2524,7 @@ export async function registerRoutes(
       await storage.createAttendanceRecord({
         tenantId: tenant1.id,
         sessionInstanceId: instance1.id,
-        bookingId: "demo-booking-3",
+        bookingId: booking3.id,
         customerName: "Alice Williams",
         customerEmail: "alice@example.com",
         status: "booked",
@@ -2710,7 +2739,10 @@ export async function registerRoutes(
   // Update attendance record (check-in, mark no-show)
   app.put("/api/attendance-records/:id", async (req, res) => {
     try {
-      const record = await storage.updateAttendanceRecord(req.params.id, req.body);
+      const data: any = { ...req.body };
+      if (data.checkedInAt) data.checkedInAt = new Date(data.checkedInAt);
+      if (data.markedNoShowAt) data.markedNoShowAt = new Date(data.markedNoShowAt);
+      const record = await storage.updateAttendanceRecord(req.params.id, data);
       if (!record) return res.status(404).json({ error: "Attendance record not found" });
       res.json(record);
     } catch (error) {
@@ -2873,6 +2905,32 @@ export async function registerRoutes(
 
   // ============ EPIC D: POLICY RULES ============
   
+  // Get all policy rules for a tenant
+  app.get("/api/tenants/:tenantId/policy-rules", async (req, res) => {
+    try {
+      const rules = await storage.getPolicyRulesByTenant(req.params.tenantId);
+      res.json(rules);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch policy rules" });
+    }
+  });
+
+  // Create policy rule for tenant
+  app.post("/api/tenants/:tenantId/policy-rules", async (req, res) => {
+    try {
+      const parsed = policyRuleCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Validation failed", issues: parsed.error.issues });
+      }
+      const rule = await storage.createPolicyRule(parsed.data);
+      res.status(201).json(rule);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create policy rule" });
+    }
+  });
+
   // Get rules for a policy pack
   app.get("/api/policy-packs/:policyPackId/rules", async (req, res) => {
     try {
