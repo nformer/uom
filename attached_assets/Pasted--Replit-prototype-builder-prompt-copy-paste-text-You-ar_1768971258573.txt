@@ -1,0 +1,120 @@
+## Replit prototype builder prompt (copy/paste)
+
+```text
+You are an expert full-stack engineer + product-minded architect. Build a working prototype web app from the uploaded product requirements (markdown files) and ONLY what’s in scope there.
+
+## 0) Source of truth (must follow)
+Treat these uploaded docs as source-of-truth and cite them in comments/README when implementing key behaviors:
+- Business rules: `BusinessRules_InScope.md`
+- Epic A PRD: `ProductRequirements/Epics/Epic A - Unified Offering Model/03_PRD.md`
+- Unified Offering Model spec: `ProductRequirements/CoreConstructs/Unified Offering Model/PM_Unified_Offering_Model_Spec.md`
+- Unified User Model: `ProductRequirements/CoreConstructs/Unified User Model/CPO_Unified_User_Identity_Model_Product_Definition.md`
+- Unified Charge Engine: `ProductRequirements/CoreConstructs/Unified Charge Engine/CPO_CTO_Unified_Charge_Engine_Spec.md`
+If anything is unclear, implement the smallest reasonable version and label it (Assumption) in code comments + README.
+
+## 1) Prototype goal (MVP slice)
+Deliver a prototype that demonstrates:
+- Multi-tenant, configuration-driven foundations (tenant/org/location scoping).
+- Unified Offering Model: Draft Offerings → server-validated Publish → immutable OfferingVersion.
+- Publish gating: required reporting dimensions (category, tax category, revenue category) + required modules + at least one location + at least one enabled channel (Web/POS/Admin).
+- Channel visibility as a discoverability gate (does not change semantics).
+- Immutable “as-sold/as-booked” references: any downstream records must reference exactly one OfferingVersion.
+- Append-only, searchable audit log for privileged actions (create/update/validate/publish/role changes/overrides).
+- A minimal “charge/receipt of value” model (UCE-lite): quote/commit, no silent edits (adjustments/refunds are new records), pay-now vs pay-later vs admin comp (stub payments—no real processor).
+
+## 2) Stack (choose speed + clarity)
+Use:
+- Next.js (App Router) + TypeScript
+- Prisma + SQLite (single DB for prototype)
+- Tailwind for UI
+- Zod for request validation
+Implement server-side validation as the source of truth (UI cannot bypass rules).
+
+## 3) Data model (minimum viable tables)
+Implement these entities (names can vary, semantics must match):
+- Tenant, BusinessEntity, Location (org hierarchy boundaries; keep it simple but present)
+- User (single authoritative person), TenantMembership, RoleAssignment with scopes (tenant/entity/location)
+- Offering (stable identity)
+- OfferingDraft (editable working copy) OR store drafts as OfferingVersion with status=DRAFT
+- OfferingVersion (immutable once published; contains pinned publish fields + module configs snapshot)
+- OfferingTemplate (for MVP offering types)
+- ModuleAttachment (Time/People/Resource/Location/Goods/Pricing), stored as JSON per module
+- Dimension lists: Category, TaxCategory, RevenueCategory (governed lists)
+- AuditEvent (append-only; actor, scope, action, reason, redacted before/after summary)
+- Charge, ChargeLineItem, ChargePolicySnapshot (minimal), Adjustment, Refund (optional but preferred)
+- Booking (minimal) that references OfferingVersion (even if booking UX is basic)
+
+## 4) Required product behaviors (implement)
+### Offerings (Epic A + UOM)
+- Create Draft Offering from a template/type: membership, class, appointment, rental, retail, gift card, package/credit pack.
+- Edit draft fields: name/description; channels (Web/POS/Admin); location scope; category/tax/revenue; module configs.
+- Validate draft: return structured blockers vs warnings.
+- Publish:
+  - Must be server-side and deterministic.
+  - Block publish if missing: category OR tax category OR revenue category OR required modules for type OR no locations OR no enabled channels.
+  - Require publish reason.
+  - Create a new immutable OfferingVersion (published snapshot). Published versions are immutable; changes require new draft + publish.
+- Multi-site: allow publishing an offering to multiple Locations without duplicating the offering.
+- Channel visibility: enforce server-side gating in “POS/Web catalog browse” views.
+- No retroactive re-pinning: once a Booking/Charge references an OfferingVersion, it can never be changed.
+
+### Audit
+Log (append-only) at minimum:
+- offering.created, offering.updated, offering.validated, offering.version_published
+- role granted/revoked
+- charge.committed, adjustment.applied, refund.issued, pay_later/comp applied
+Audit logs must be “PHI-safe” (do not store sensitive payloads; store redacted summaries).
+
+### UCE-lite (charge engine)
+- Provide endpoints:
+  - POST /api/charges/quote (compute deterministic line items; no persistence or ephemeral quote token)
+  - POST /api/charges/commit (persist Charge + ChargeLineItems + policy snapshot; idempotency key)
+  - POST /api/charges/:id/adjustments (no silent edits)
+  - POST /api/charges/:id/refunds (optional)
+- Charges must include required reporting dimensions: tenant, site/location, channel, offering_id, offering_version_id, offering_type, category, tax category, revenue category.
+
+## 5) UI (prototype screens)
+Build a clean admin UI with:
+- Tenant switcher (seed 1–2 tenants)
+- Offerings:
+  - List (filter by status, type, channel visibility, location)
+  - Create from template
+  - Draft editor (tabs for modules) + Validate + Publish (reason required)
+  - Published version view (read-only) + version history
+- Dimension stewardship:
+  - CRUD lists for Category/TaxCategory/RevenueCategory (with audit)
+- Audit log:
+  - Search/filter by time, actor, offering, action
+- POS-lite / Catalog browse:
+  - Read-only “discover offerings” screen that respects channel + location gating
+- Charge demo:
+  - Create a simple order/charge from a selected OfferingVersion and show “receipt of value” (line items + pinned version id)
+
+## 6) Seed data + demo path
+Seed:
+- 2 tenants, each with 1 business entity and 2 locations (different timezones ok as strings)
+- Roles: Company Admin, Location Manager, Finance Admin, Security Admin, Auditor, Front Desk
+- A few dimension values (category/tax/revenue)
+- A few templates for the 7 offering types
+Include a README “Demo Script”:
+1) Create draft Class offering → try publish (blocked) → fill required fields/modules/locations/channels → publish
+2) Show OfferingVersion immutability + version history (edit requires new version)
+3) Browse in POS-lite (channel gating)
+4) Commit a Charge referencing the published OfferingVersion → show receipt + audit events
+
+## 7) Constraints / non-goals
+- Do NOT implement real payment processing. Use stubs and store token-like references only.
+- Keep scope focused on Epic A + identity basics + audit + minimal charge truth.
+- If you add features beyond the docs, label them (Assumption) and keep minimal.
+
+## 8) Delivery checklist
+- App runs with one command.
+- Prisma migrations included.
+- Seed script included.
+- Clear README with setup + demo steps.
+- Basic tests for publish gating + immutability + idempotent charge commit (minimal but real).
+
+Now implement it end-to-end in this Replit project.
+```
+
+
