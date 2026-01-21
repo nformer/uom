@@ -235,6 +235,7 @@ export const memberships = pgTable("memberships", {
   endDate: timestamp("end_date"),
   frozenAt: timestamp("frozen_at"),
   frozenReason: text("frozen_reason"),
+  unfreezeDate: timestamp("unfreeze_date"),
   cancelledAt: timestamp("cancelled_at"),
   cancelReason: text("cancel_reason"),
   pastDueAt: timestamp("past_due_at"),
