@@ -54,6 +54,7 @@ const classItems = [
 ];
 
 const governanceItems = [
+  { title: "User Management", url: "/user-management", icon: Users },
   { title: "Audit Log", url: "/audit", icon: History },
   { title: "Organization", url: "/organization", icon: Building2 },
 ];
