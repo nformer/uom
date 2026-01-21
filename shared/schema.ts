@@ -35,19 +35,66 @@ export const locations = pgTable("locations", {
 });
 
 // ============================================================================
-// USERS & RBAC (BR-0006, BR-0007)
+// USERS & RBAC (BR-0006, BR-0007, UM-REQ-001 to UM-REQ-006)
 // ============================================================================
 
-export const userRoleEnum = ["company_admin", "location_manager", "finance_admin", "front_desk", "auditor"] as const;
+export const userRoleEnum = ["company_admin", "location_manager", "finance_admin", "front_desk", "instructor", "auditor", "security_admin", "member"] as const;
+export const userStatusEnum = ["active", "deactivated", "pending"] as const;
+export const invitationStatusEnum = ["pending", "accepted", "expired", "revoked"] as const;
+export const scopeTypeEnum = ["company", "business_entity", "location", "department"] as const;
 
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
   email: text("email").notNull(),
+  phone: text("phone"),
   name: text("name").notNull(),
   role: text("role").notNull().default("front_desk"),
   scopeType: text("scope_type").notNull().default("location"),
   scopeId: varchar("scope_id"),
+  status: text("status").notNull().default("active"),
+  isActive: boolean("is_active").default(true).notNull(),
+  lastActivityAt: timestamp("last_activity_at"),
+  deactivatedAt: timestamp("deactivated_at"),
+  deactivatedBy: varchar("deactivated_by"),
+  deactivationReason: text("deactivation_reason"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// UM-REQ-002: Staff/admin invite-only onboarding with scoped, expiring invitations
+export const staffInvitations = pgTable("staff_invitations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  email: text("email").notNull(),
+  name: text("name"),
+  role: text("role").notNull(),
+  scopeType: text("scope_type").notNull().default("location"),
+  scopeId: varchar("scope_id"),
+  invitedBy: varchar("invited_by").notNull().references(() => users.id),
+  status: text("status").notNull().default("pending"),
+  token: text("token").notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  acceptedAt: timestamp("accepted_at"),
+  acceptedUserId: varchar("accepted_user_id").references(() => users.id),
+  revokedAt: timestamp("revoked_at"),
+  revokedBy: varchar("revoked_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// UM-REQ-004: Role assignments with scopes (allows multiple roles per user)
+export const roleAssignments = pgTable("role_assignments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  role: text("role").notNull(),
+  scopeType: text("scope_type").notNull(),
+  scopeId: varchar("scope_id"),
+  grantedBy: varchar("granted_by").notNull().references(() => users.id),
+  grantedAt: timestamp("granted_at").defaultNow().notNull(),
+  expiresAt: timestamp("expires_at"),
+  revokedAt: timestamp("revoked_at"),
+  revokedBy: varchar("revoked_by").references(() => users.id),
+  reason: text("reason"),
   isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -836,6 +883,8 @@ export const insertTenantSchema = createInsertSchema(tenants).omit({ id: true, c
 export const insertBusinessEntitySchema = createInsertSchema(businessEntities).omit({ id: true, createdAt: true });
 export const insertLocationSchema = createInsertSchema(locations).omit({ id: true, createdAt: true });
 export const insertUserSchema = createInsertSchema(users).omit({ id: true, createdAt: true });
+export const insertStaffInvitationSchema = createInsertSchema(staffInvitations).omit({ id: true, createdAt: true });
+export const insertRoleAssignmentSchema = createInsertSchema(roleAssignments).omit({ id: true, createdAt: true, grantedAt: true });
 export const insertCategorySchema = createInsertSchema(categories).omit({ id: true, createdAt: true });
 export const insertTaxCategorySchema = createInsertSchema(taxCategories).omit({ id: true, createdAt: true });
 export const insertRevenueCategorySchema = createInsertSchema(revenueCategories).omit({ id: true, createdAt: true });
@@ -914,6 +963,10 @@ export type Tenant = typeof tenants.$inferSelect;
 export type BusinessEntity = typeof businessEntities.$inferSelect;
 export type Location = typeof locations.$inferSelect;
 export type User = typeof users.$inferSelect;
+export type StaffInvitation = typeof staffInvitations.$inferSelect;
+export type RoleAssignment = typeof roleAssignments.$inferSelect;
+export type InsertStaffInvitation = z.infer<typeof insertStaffInvitationSchema>;
+export type InsertRoleAssignment = z.infer<typeof insertRoleAssignmentSchema>;
 export type Category = typeof categories.$inferSelect;
 export type TaxCategory = typeof taxCategories.$inferSelect;
 export type RevenueCategory = typeof revenueCategories.$inferSelect;

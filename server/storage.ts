@@ -1,19 +1,19 @@
 import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
 import { db } from "./db";
 import {
-  tenants, businessEntities, locations, users, categories, taxCategories, revenueCategories,
+  tenants, businessEntities, locations, users, staffInvitations, roleAssignments, categories, taxCategories, revenueCategories,
   offerings, offeringVersions, auditEvents, charges, chargeLineItems, adjustments, refunds, bookings,
   memberships, creditBalances, creditRedemptions, paymentAttempts,
   leads, leadTasks, consentEntries, notificationEvents, delegations,
   classSchedules, sessionInstances, attendanceRecords, staffAvailability, waitlistEntries,
   policyPacks, policyRules, policyAttachments, policyOutcomes, policyExceptions,
-  type Tenant, type BusinessEntity, type Location, type User, type Category, type TaxCategory, type RevenueCategory,
+  type Tenant, type BusinessEntity, type Location, type User, type StaffInvitation, type RoleAssignment, type Category, type TaxCategory, type RevenueCategory,
   type Offering, type OfferingVersion, type AuditEvent, type Charge, type ChargeLineItem, type Adjustment, type Refund, type Booking,
   type Membership, type CreditBalance, type CreditRedemption, type PaymentAttempt,
   type Lead, type LeadTask, type ConsentEntry, type NotificationEvent, type Delegation,
   type ClassSchedule, type SessionInstance, type AttendanceRecord, type StaffAvailability, type WaitlistEntry,
   type PolicyPack, type PolicyRule, type PolicyAttachment, type PolicyOutcome, type PolicyException,
-  type InsertTenant, type InsertBusinessEntity, type InsertLocation, type InsertUser, type InsertCategory, type InsertTaxCategory, type InsertRevenueCategory,
+  type InsertTenant, type InsertBusinessEntity, type InsertLocation, type InsertUser, type InsertStaffInvitation, type InsertRoleAssignment, type InsertCategory, type InsertTaxCategory, type InsertRevenueCategory,
   type InsertOffering, type InsertOfferingVersion, type InsertAuditEvent, type InsertCharge, type InsertChargeLineItem, type InsertAdjustment, type InsertRefund, type InsertBooking,
   type InsertMembership, type InsertCreditBalance, type InsertCreditRedemption, type InsertPaymentAttempt,
   type InsertLead, type InsertLeadTask, type InsertConsentEntry, type InsertNotificationEvent, type InsertDelegation,
@@ -36,10 +36,26 @@ export interface IStorage {
   getLocation(id: string): Promise<Location | undefined>;
   createLocation(data: InsertLocation): Promise<Location>;
 
-  // Users
+  // Users (UM-REQ-001: Directory search)
   getUsers(tenantId: string): Promise<User[]>;
   getUser(id: string): Promise<User | undefined>;
+  searchUsers(tenantId: string, query: string): Promise<User[]>;
   createUser(data: InsertUser): Promise<User>;
+  updateUser(id: string, data: Partial<InsertUser>): Promise<User | undefined>;
+  deactivateUser(id: string, deactivatedBy: string, reason: string): Promise<User | undefined>;
+
+  // Staff Invitations (UM-REQ-002: Invite-only onboarding)
+  getStaffInvitations(tenantId: string): Promise<StaffInvitation[]>;
+  getStaffInvitation(id: string): Promise<StaffInvitation | undefined>;
+  getStaffInvitationByToken(token: string): Promise<StaffInvitation | undefined>;
+  createStaffInvitation(data: InsertStaffInvitation): Promise<StaffInvitation>;
+  updateStaffInvitation(id: string, data: Partial<InsertStaffInvitation>): Promise<StaffInvitation | undefined>;
+
+  // Role Assignments (UM-REQ-004: Scoped role assignments)
+  getRoleAssignments(tenantId: string): Promise<RoleAssignment[]>;
+  getUserRoleAssignments(userId: string): Promise<RoleAssignment[]>;
+  createRoleAssignment(data: InsertRoleAssignment): Promise<RoleAssignment>;
+  revokeRoleAssignment(id: string, revokedBy: string): Promise<RoleAssignment | undefined>;
 
   // Categories
   getCategories(tenantId: string): Promise<Category[]>;
@@ -266,7 +282,7 @@ export class DatabaseStorage implements IStorage {
 
   // Users
   async getUsers(tenantId: string): Promise<User[]> {
-    return db.select().from(users).where(eq(users.tenantId, tenantId));
+    return db.select().from(users).where(eq(users.tenantId, tenantId)).orderBy(desc(users.createdAt));
   }
 
   async getUser(id: string): Promise<User | undefined> {
@@ -274,9 +290,87 @@ export class DatabaseStorage implements IStorage {
     return user;
   }
 
+  // UM-REQ-001: Directory search by email, phone, name, role, status
+  async searchUsers(tenantId: string, query: string): Promise<User[]> {
+    const searchTerm = `%${query.toLowerCase()}%`;
+    return db.select().from(users).where(
+      and(
+        eq(users.tenantId, tenantId),
+        sql`(LOWER(${users.email}) LIKE ${searchTerm} OR LOWER(${users.name}) LIKE ${searchTerm} OR LOWER(${users.phone}) LIKE ${searchTerm} OR LOWER(${users.role}) LIKE ${searchTerm})`
+      )
+    ).orderBy(desc(users.createdAt));
+  }
+
   async createUser(data: InsertUser): Promise<User> {
     const [user] = await db.insert(users).values(data).returning();
     return user;
+  }
+
+  async updateUser(id: string, data: Partial<InsertUser>): Promise<User | undefined> {
+    const [user] = await db.update(users).set(data).where(eq(users.id, id)).returning();
+    return user;
+  }
+
+  // UM-REQ-003: Deactivation preserves audit trail
+  async deactivateUser(id: string, deactivatedBy: string, reason: string): Promise<User | undefined> {
+    const [user] = await db.update(users).set({
+      status: "deactivated",
+      isActive: false,
+      deactivatedAt: new Date(),
+      deactivatedBy,
+      deactivationReason: reason
+    }).where(eq(users.id, id)).returning();
+    return user;
+  }
+
+  // Staff Invitations (UM-REQ-002)
+  async getStaffInvitations(tenantId: string): Promise<StaffInvitation[]> {
+    return db.select().from(staffInvitations).where(eq(staffInvitations.tenantId, tenantId)).orderBy(desc(staffInvitations.createdAt));
+  }
+
+  async getStaffInvitation(id: string): Promise<StaffInvitation | undefined> {
+    const [invitation] = await db.select().from(staffInvitations).where(eq(staffInvitations.id, id));
+    return invitation;
+  }
+
+  async getStaffInvitationByToken(token: string): Promise<StaffInvitation | undefined> {
+    const [invitation] = await db.select().from(staffInvitations).where(eq(staffInvitations.token, token));
+    return invitation;
+  }
+
+  async createStaffInvitation(data: InsertStaffInvitation): Promise<StaffInvitation> {
+    const [invitation] = await db.insert(staffInvitations).values(data).returning();
+    return invitation;
+  }
+
+  async updateStaffInvitation(id: string, data: Partial<InsertStaffInvitation>): Promise<StaffInvitation | undefined> {
+    const [invitation] = await db.update(staffInvitations).set(data).where(eq(staffInvitations.id, id)).returning();
+    return invitation;
+  }
+
+  // Role Assignments (UM-REQ-004)
+  async getRoleAssignments(tenantId: string): Promise<RoleAssignment[]> {
+    return db.select().from(roleAssignments).where(
+      and(eq(roleAssignments.tenantId, tenantId), eq(roleAssignments.isActive, true))
+    ).orderBy(desc(roleAssignments.grantedAt));
+  }
+
+  async getUserRoleAssignments(userId: string): Promise<RoleAssignment[]> {
+    return db.select().from(roleAssignments).where(eq(roleAssignments.userId, userId)).orderBy(desc(roleAssignments.grantedAt));
+  }
+
+  async createRoleAssignment(data: InsertRoleAssignment): Promise<RoleAssignment> {
+    const [assignment] = await db.insert(roleAssignments).values(data).returning();
+    return assignment;
+  }
+
+  async revokeRoleAssignment(id: string, revokedBy: string): Promise<RoleAssignment | undefined> {
+    const [assignment] = await db.update(roleAssignments).set({
+      isActive: false,
+      revokedAt: new Date(),
+      revokedBy
+    }).where(eq(roleAssignments.id, id)).returning();
+    return assignment;
   }
 
   // Categories
