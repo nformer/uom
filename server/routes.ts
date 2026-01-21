@@ -2,7 +2,37 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { z } from "zod";
-import { publishValidationSchema } from "@shared/schema";
+import { publishValidationSchema, type OfferingVersion } from "@shared/schema";
+
+// Shared helper function for computing publish warnings (EA-REQ-009)
+async function computePublishWarnings(version: OfferingVersion): Promise<{ field: string; message: string }[]> {
+  const warnings: { field: string; message: string }[] = [];
+  const versions = await storage.getOfferingVersions(version.offeringId);
+  const lastPublished = versions.find(v => v.isImmutable && v.id !== version.id);
+  
+  if (lastPublished) {
+    if (version.revenueCategoryId !== lastPublished.revenueCategoryId && version.revenueCategoryId) {
+      warnings.push({
+        field: "revenueCategoryId",
+        message: "Revenue category changed from previous version. This may affect reporting. Please acknowledge this change.",
+      });
+    }
+    if (version.taxCategoryId !== lastPublished.taxCategoryId && version.taxCategoryId) {
+      warnings.push({
+        field: "taxCategoryId",
+        message: "Tax category changed from previous version. This may affect pricing calculations.",
+      });
+    }
+    if (version.price !== lastPublished.price) {
+      warnings.push({
+        field: "price",
+        message: `Price changed from $${lastPublished.price} to $${version.price}.`,
+      });
+    }
+  }
+  
+  return warnings;
+}
 
 export async function registerRoutes(
   httpServer: Server,
@@ -315,6 +345,7 @@ export async function registerRoutes(
   });
 
   // Validate offering for publish (BR-0004: Publish governance)
+  // Returns blockers (hard stops) and warnings (risky changes requiring acknowledgement)
   app.post("/api/offering-versions/:id/validate", async (req, res) => {
     try {
       const version = await storage.getOfferingVersion(req.params.id);
@@ -330,26 +361,40 @@ export async function registerRoutes(
       };
 
       const result = publishValidationSchema.safeParse(validationData);
+      const blockers: { field: string; message: string; type: "blocker" }[] = [];
       
       if (!result.success) {
-        const errors = result.error.errors.map(e => ({
-          field: e.path.join("."),
-          message: e.message,
-        }));
-        return res.json({ valid: false, errors, blockers: errors });
+        result.error.errors.forEach(e => {
+          blockers.push({
+            field: e.path.join("."),
+            message: e.message,
+            type: "blocker",
+          });
+        });
       }
 
-      res.json({ valid: true, errors: [], blockers: [] });
+      // Use shared warning computation (EA-REQ-009)
+      const warningsRaw = await computePublishWarnings(version);
+      const warnings = warningsRaw.map(w => ({ ...w, type: "warning" as const }));
+
+      const valid = blockers.length === 0;
+      res.json({ valid, blockers, warnings, hasWarnings: warnings.length > 0 });
     } catch (error) {
       res.status(500).json({ error: "Validation failed" });
     }
   });
 
   // Publish offering (creates immutable version)
+  // EA-REQ-008: Requires reason; EA-REQ-009: Records warnings acknowledged
   app.post("/api/offering-versions/:id/publish", async (req, res) => {
     try {
       const version = await storage.getOfferingVersion(req.params.id);
       if (!version) return res.status(404).json({ error: "Version not found" });
+
+      // Require publish reason
+      if (!req.body.reason || req.body.reason.trim() === "") {
+        return res.status(400).json({ error: "Publish reason is required" });
+      }
 
       // Validate before publish
       const validationData = {
@@ -369,12 +414,27 @@ export async function registerRoutes(
         });
       }
 
+      // Use shared warning computation (EA-REQ-009)
+      const warnings = await computePublishWarnings(version);
+
+      // If warnings exist, require acknowledgement
+      if (warnings.length > 0) {
+        const acknowledgedFields = req.body.warningsAcknowledged || [];
+        const unacknowledged = warnings.filter(w => !acknowledgedFields.includes(w.field));
+        if (unacknowledged.length > 0) {
+          return res.status(400).json({
+            error: "Warnings must be acknowledged before publish",
+            warnings: unacknowledged,
+          });
+        }
+      }
+
       // Mark version as immutable and published
       const updatedVersion = await storage.updateOfferingVersion(req.params.id, {
         isImmutable: true,
         publishedAt: new Date(),
         publishedBy: req.body.actorId || "system",
-        publishReason: req.body.reason || "Published",
+        publishReason: req.body.reason,
       });
 
       // Update offering status
@@ -385,14 +445,27 @@ export async function registerRoutes(
           currentVersionId: version.id 
         });
 
+        // Create audit event with offeringId included for proper lookup (BR-0010)
         await storage.createAuditEvent({
           tenantId: offering.tenantId,
           eventType: "offering.version_published",
-          entityType: "offering_version",
-          entityId: version.id,
-          afterSnapshot: updatedVersion,
-          reason: req.body.reason || "Published",
+          entityType: "offering",
+          entityId: offering.id,
+          afterSnapshot: { 
+            offeringId: offering.id,
+            versionId: version.id, 
+            versionNumber: version.versionNumber, 
+            name: updatedVersion?.name,
+            price: updatedVersion?.price,
+            channels: version.channelsEnabled,
+            locations: version.locationIds,
+          },
+          reason: req.body.reason,
           actorId: req.body.actorId,
+          beforeSnapshot: {
+            warningsAcknowledged: warnings.length > 0 ? req.body.warningsAcknowledged : [],
+            warningsPresent: warnings.map(w => w.field),
+          },
         });
       }
 
@@ -435,15 +508,143 @@ export async function registerRoutes(
       await storage.createAuditEvent({
         tenantId: offering.tenantId,
         eventType: "offering.draft_created",
-        entityType: "offering_version",
-        entityId: newVersion.id,
-        afterSnapshot: newVersion,
+        entityType: "offering",
+        entityId: offering.id,
+        afterSnapshot: { 
+          offeringId: offering.id,
+          versionId: newVersion.id, 
+          versionNumber: newVersion.versionNumber,
+          name: newVersion.name,
+        },
         reason: "New draft version created",
       });
 
       res.json(newVersion);
     } catch (error) {
       res.status(500).json({ error: "Failed to create new draft" });
+    }
+  });
+
+  // Duplicate an offering (EA-REQ-003)
+  app.post("/api/offerings/:id/duplicate", async (req, res) => {
+    try {
+      const sourceOffering = await storage.getOffering(req.params.id);
+      if (!sourceOffering) return res.status(404).json({ error: "Offering not found" });
+
+      const versions = await storage.getOfferingVersions(req.params.id);
+      const latestVersion = versions[0];
+
+      // Create new offering as a copy
+      const newOffering = await storage.createOffering({
+        tenantId: sourceOffering.tenantId,
+        name: `${sourceOffering.name} (Copy)`,
+        description: sourceOffering.description,
+        type: sourceOffering.type,
+        status: "draft",
+      });
+
+      // Create initial draft version from source
+      const newVersion = await storage.createOfferingVersion({
+        offeringId: newOffering.id,
+        versionNumber: 1,
+        name: latestVersion ? `${latestVersion.name} (Copy)` : `${sourceOffering.name} (Copy)`,
+        description: latestVersion?.description || sourceOffering.description || "",
+        type: sourceOffering.type,
+        price: latestVersion?.price || "0",
+        categoryId: latestVersion?.categoryId,
+        taxCategoryId: latestVersion?.taxCategoryId,
+        revenueCategoryId: latestVersion?.revenueCategoryId,
+        channelsEnabled: latestVersion?.channelsEnabled || ["web", "pos", "admin"],
+        locationIds: latestVersion?.locationIds || [],
+        moduleConfig: latestVersion?.moduleConfig || {},
+      });
+
+      await storage.updateOffering(newOffering.id, { currentVersionId: newVersion.id });
+
+      await storage.createAuditEvent({
+        tenantId: sourceOffering.tenantId,
+        eventType: "offering.duplicated",
+        entityType: "offering",
+        entityId: newOffering.id,
+        beforeSnapshot: { sourceOfferingId: sourceOffering.id, sourceVersionId: latestVersion?.id },
+        afterSnapshot: newOffering,
+        reason: req.body.reason || `Duplicated from ${sourceOffering.name}`,
+      });
+
+      res.json({ ...newOffering, currentVersionId: newVersion.id });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to duplicate offering" });
+    }
+  });
+
+  // Retire/archive an offering
+  app.post("/api/offerings/:id/retire", async (req, res) => {
+    try {
+      const offering = await storage.getOffering(req.params.id);
+      if (!offering) return res.status(404).json({ error: "Offering not found" });
+
+      const before = { ...offering };
+      const updated = await storage.updateOffering(req.params.id, { status: "retired" });
+
+      await storage.createAuditEvent({
+        tenantId: offering.tenantId,
+        eventType: "offering.retired",
+        entityType: "offering",
+        entityId: offering.id,
+        beforeSnapshot: before,
+        afterSnapshot: updated,
+        reason: req.body.reason || "Offering retired",
+        actorId: req.body.actorId,
+      });
+
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to retire offering" });
+    }
+  });
+
+  // Restore a retired offering to draft
+  app.post("/api/offerings/:id/restore", async (req, res) => {
+    try {
+      const offering = await storage.getOffering(req.params.id);
+      if (!offering) return res.status(404).json({ error: "Offering not found" });
+
+      const before = { ...offering };
+      const updated = await storage.updateOffering(req.params.id, { status: "draft" });
+
+      await storage.createAuditEvent({
+        tenantId: offering.tenantId,
+        eventType: "offering.restored",
+        entityType: "offering",
+        entityId: offering.id,
+        beforeSnapshot: before,
+        afterSnapshot: updated,
+        reason: req.body.reason || "Offering restored from retired",
+      });
+
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to restore offering" });
+    }
+  });
+
+  // Get audit events for a specific entity (offering-specific audit history)
+  app.get("/api/audit-events/:entityType/:entityId", async (req, res) => {
+    try {
+      const events = await storage.getAuditEventsByEntity(req.params.entityType, req.params.entityId);
+      res.json(events);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch audit events" });
+    }
+  });
+
+  // Get version usage counts (EA-REQ-014: "Used by" visibility)
+  app.get("/api/offering-versions/:id/usage", async (req, res) => {
+    try {
+      const usage = await storage.getVersionUsageCount(req.params.id);
+      res.json(usage);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch version usage" });
     }
   });
 

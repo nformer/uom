@@ -59,7 +59,11 @@ export interface IStorage {
 
   // Audit Events
   getAuditEvents(tenantId: string, limit?: number): Promise<AuditEvent[]>;
+  getAuditEventsByEntity(entityType: string, entityId: string): Promise<AuditEvent[]>;
   createAuditEvent(data: InsertAuditEvent): Promise<AuditEvent>;
+
+  // Version Usage Counts
+  getVersionUsageCount(offeringVersionId: string): Promise<{ chargesCount: number; bookingsCount: number }>;
 
   // Charges (UCE)
   getCharges(tenantId: string): Promise<Charge[]>;
@@ -243,6 +247,20 @@ export class DatabaseStorage implements IStorage {
   async createAuditEvent(data: InsertAuditEvent): Promise<AuditEvent> {
     const [event] = await db.insert(auditEvents).values(data).returning();
     return event;
+  }
+
+  async getAuditEventsByEntity(entityType: string, entityId: string): Promise<AuditEvent[]> {
+    // All offering-related events (created, updated, published, draft_created, duplicated, retired)
+    // now use entityType="offering" and entityId=offering.id for consistent lookup
+    return db.select().from(auditEvents)
+      .where(and(eq(auditEvents.entityType, entityType), eq(auditEvents.entityId, entityId)))
+      .orderBy(desc(auditEvents.createdAt));
+  }
+
+  async getVersionUsageCount(offeringVersionId: string): Promise<{ chargesCount: number; bookingsCount: number }> {
+    const chargeItems = await db.select().from(chargeLineItems).where(eq(chargeLineItems.offeringVersionId, offeringVersionId));
+    const bookingItems = await db.select().from(bookings).where(eq(bookings.offeringVersionId, offeringVersionId));
+    return { chargesCount: chargeItems.length, bookingsCount: bookingItems.length };
   }
 
   // Charges
