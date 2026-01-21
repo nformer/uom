@@ -23,6 +23,9 @@ import CreditPacksPage from "@/pages/credit-packs";
 import CloseoutPage from "@/pages/closeout";
 import LeadsPage from "@/pages/leads";
 import MemberPortalPage from "@/pages/member-portal";
+import ClassSchedulesPage from "@/pages/class-schedules";
+import RosterAttendancePage from "@/pages/roster-attendance";
+import PoliciesPage from "@/pages/policies";
 
 function Router() {
   return (
@@ -43,6 +46,9 @@ function Router() {
       <Route path="/closeout" component={CloseoutPage} />
       <Route path="/leads" component={LeadsPage} />
       <Route path="/member-portal" component={MemberPortalPage} />
+      <Route path="/class-schedules" component={ClassSchedulesPage} />
+      <Route path="/roster-attendance" component={RosterAttendancePage} />
+      <Route path="/policies" component={PoliciesPage} />
       <Route path="/audit" component={AuditPage} />
       <Route path="/organization" component={OrganizationPage} />
       <Route component={NotFound} />

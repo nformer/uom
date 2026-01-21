@@ -5,6 +5,7 @@ A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 - **Epic A**: Unified Offering Model with draft/publish/versioning workflow
 - **Epic B**: Baseline Commerce and POS with memberships, credit packs, and closeout
 - **Epic C**: Member Experience + Basic CRM with leads, consent tracking, booking cancellation, and member portal
+- **Epic D**: Lessons + Classes Excellence with scheduling, roster/attendance, waitlist, and policy engine
 - **Identity Basics**: Multi-tenant hierarchy and RBAC with scopes
 - **Audit Logging**: Append-only evidence-grade audit trail
 - **UCE-lite Charge Engine**: Quote/Commit/Adjust/Refund workflow
@@ -57,6 +58,16 @@ A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 - **consent_entries**: SMS/email opt-in/out with timestamps (FRD-C-REQ-005)
 - **notification_events**: PHI-safe notification delivery tracking
 - **delegations**: Guardian/dependent relationships for booking/payment permissions (EC-REQ-003)
+- **class_schedules**: Recurring class templates with day/time patterns (FRD-D-REQ-001)
+- **session_instances**: Materialized class occurrences with capacity tracking (FRD-D-REQ-001)
+- **attendance_records**: Check-in/no-show tracking per session (ED-REQ-004)
+- **staff_availability**: Working hours, time-off, and buffer blocks (ED-REQ-007)
+- **waitlist_entries**: Queue for full sessions with position tracking (ED-REQ-008)
+- **policy_packs**: Collections of related policy rules (ED-REQ-009)
+- **policy_rules**: Individual rules with conditions and outcomes (ED-REQ-010)
+- **policy_attachments**: Scope-based policy binding (org/location/offering)
+- **policy_outcomes**: Economic impact records via UCE
+- **policy_exceptions**: Admin override for exceptional circumstances (ED-REQ-011)
 
 ## API Endpoints
 ### Epic A
@@ -100,6 +111,24 @@ A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 - `GET /api/tenants/:id/member/receipts?email=` - Member portal receipts (FRD-C-REQ-003)
 - `GET /api/tenants/:id/member/account?email=` - Member portal account info with eligibility (FRD-C-REQ-007, EC-REQ-008)
 
+### Epic D
+- `GET/POST /api/tenants/:id/class-schedules` - Class schedule management (FRD-D-REQ-001)
+- `PUT/DELETE /api/class-schedules/:id` - Update/delete schedule
+- `GET/POST /api/tenants/:id/session-instances` - Session instance management
+- `PUT /api/session-instances/:id` - Update session status
+- `GET /api/session-instances/:id/attendance` - Roster for a session
+- `POST /api/tenants/:id/session-instances/:id/attendance` - Create attendance record (ED-REQ-004)
+- `PUT /api/attendance-records/:id` - Check-in/mark no-show
+- `GET/POST /api/tenants/:id/staff-availability` - Staff availability (ED-REQ-007)
+- `GET /api/session-instances/:id/waitlist` - Waitlist entries (ED-REQ-008)
+- `POST /api/tenants/:id/session-instances/:id/waitlist` - Add to waitlist
+- `PUT /api/waitlist-entries/:id` - Update waitlist entry
+- `GET/POST /api/tenants/:id/policy-packs` - Policy pack management (ED-REQ-009)
+- `GET/POST /api/tenants/:id/policy-rules` - Policy rule management (ED-REQ-010)
+- `GET/POST /api/tenants/:id/policy-exceptions` - Exception management (ED-REQ-011)
+- `PUT /api/policy-exceptions/:id` - Approve/deny exception
+- `GET /api/tenants/:id/policy-outcomes` - Policy outcome history
+
 ## Frontend Pages
 ### Epic A
 1. **Offerings**: List/create offerings, view status badges
@@ -120,6 +149,11 @@ A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 12. **Leads**: CRM pipeline with kanban-style stage management and lead conversion (FRD-C-REQ-006)
 13. **Member Portal**: Self-service bookings, receipts, and account info with cancellation (FRD-C-REQ-002/003/004)
 
+### Epic D
+14. **Class Schedules**: Recurring schedule templates with session instance materialization (FRD-D-REQ-001)
+15. **Roster/Attendance**: Session roster view with check-in/no-show marking and waitlist management (ED-REQ-004/008)
+16. **Policies**: Policy pack and rule management with exception handling (ED-REQ-009/010/011)
+
 ## Running the Project
 ```bash
 npm run dev          # Start development server
@@ -133,6 +167,13 @@ POST to `/api/seed` to create demo data:
 - Users with different roles
 - Categories, tax categories, revenue categories
 - Sample published offerings (Yoga Flow, HIIT Blast, Personal Training, etc.)
+
+POST to `/api/seed/epic-d` to create Epic D demo data:
+- Class schedule (Morning Yoga - Mon/Wed/Fri)
+- Session instance with enrolled attendees
+- Attendance records for check-in demo
+- Waitlist entry for full session demo
+- Standard cancellation policy pack with rules
 
 ## Key Design Decisions
 1. **OfferingVersion immutability**: Once published, version cannot be edited
@@ -151,6 +192,10 @@ POST to `/api/seed` to create demo data:
 14. **Member portal email-based access**: Simple email lookup for bookings, receipts, and account info (FRD-C-REQ-002/003)
 15. **Delegation permissions**: Guardian/dependent relationships with canBook/canPay/canViewReceipts flags (EC-REQ-003)
 16. **Membership hold/freeze visibility**: Server-derived deterministic eligibility messaging with unfreezeDate window; no UI-invented logic (FRD-C-REQ-007)
+17. **Session instances from schedules**: Class sessions are materialized from recurring schedules with capacity enforcement (FRD-D-REQ-001)
+18. **Attendance tracking**: Separate from booking status for explicit check-in/no-show marking (ED-REQ-004)
+19. **Policy precedence model**: org → site → template → offering override → admin exception (ED-REQ-009)
+20. **Policy outcomes via UCE**: Economic impact (fees/credits/refunds) creates charges/adjustments, not silent mutations (ED-REQ-010)
 
 ## Prototype Limitations (Out of Scope)
 - **Authentication/Authorization**: API routes are public; RBAC enforcement is modeled in schema but not enforced at runtime
@@ -181,3 +226,12 @@ End-to-end test validated:
 - Member Portal with email-based access
 - Booking, receipt, and account tab navigation
 - Booking cancellation with policy transparency
+
+### Epic D
+- Class Schedules page with recurring schedule creation
+- Session Instances tab with capacity tracking
+- Roster/Attendance page with session selection
+- Check-in and no-show marking functionality
+- Waitlist management with offer-spot workflow
+- Policy Packs/Rules/Exceptions tabs
+- Policy exception approval/denial flow

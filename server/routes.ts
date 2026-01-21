@@ -2421,6 +2421,138 @@ export async function registerRoutes(
     }
   });
 
+  // ============ EPIC D SEED DATA ============
+  app.post("/api/seed/epic-d", async (req, res) => {
+    try {
+      const tenants = await storage.getTenants();
+      if (tenants.length === 0) {
+        return res.status(400).json({ error: "Please run main seed first (/api/seed)" });
+      }
+      
+      const tenant1 = tenants[0];
+      const locations = await storage.getLocations(tenant1.id);
+      const loc1 = locations[0];
+      
+      // Get a published class offering version for schedules
+      const offerings = await storage.getOfferings(tenant1.id);
+      const classOffering = offerings.find(o => o.type === "class" && o.status === "published");
+      
+      if (!classOffering || !classOffering.currentVersionId) {
+        return res.status(400).json({ error: "No published class offering found" });
+      }
+      
+      // Create a class schedule
+      const schedule1 = await storage.createClassSchedule({
+        tenantId: tenant1.id,
+        locationId: loc1.id,
+        offeringVersionId: classOffering.currentVersionId,
+        name: "Morning Yoga",
+        description: "Start your day with energizing yoga",
+        recurrenceType: "weekly",
+        daysOfWeek: [1, 3, 5], // Mon, Wed, Fri
+        startTime: "07:00",
+        durationMinutes: 60,
+        capacity: 20,
+        startDate: new Date(),
+      });
+      
+      // Create session instances
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      tomorrow.setHours(7, 0, 0, 0);
+      const tomorrowEnd = new Date(tomorrow);
+      tomorrowEnd.setHours(8, 0, 0, 0);
+      
+      const instance1 = await storage.createSessionInstance({
+        tenantId: tenant1.id,
+        scheduleId: schedule1.id,
+        locationId: loc1.id,
+        offeringVersionId: classOffering.currentVersionId,
+        scheduledAt: tomorrow,
+        endAt: tomorrowEnd,
+        capacity: 20,
+        bookedCount: 3,
+        status: "scheduled",
+      });
+      
+      // Create attendance records
+      await storage.createAttendanceRecord({
+        tenantId: tenant1.id,
+        sessionInstanceId: instance1.id,
+        bookingId: "demo-booking-1",
+        customerName: "Jane Smith",
+        customerEmail: "jane@example.com",
+        status: "booked",
+      });
+      await storage.createAttendanceRecord({
+        tenantId: tenant1.id,
+        sessionInstanceId: instance1.id,
+        bookingId: "demo-booking-2",
+        customerName: "Bob Johnson",
+        customerEmail: "bob@example.com",
+        status: "booked",
+      });
+      await storage.createAttendanceRecord({
+        tenantId: tenant1.id,
+        sessionInstanceId: instance1.id,
+        bookingId: "demo-booking-3",
+        customerName: "Alice Williams",
+        customerEmail: "alice@example.com",
+        status: "booked",
+      });
+      
+      // Create waitlist entry
+      await storage.createWaitlistEntry({
+        tenantId: tenant1.id,
+        sessionInstanceId: instance1.id,
+        customerName: "Charlie Brown",
+        customerEmail: "charlie@example.com",
+        position: 1,
+        status: "waiting",
+      });
+      
+      // Create policy pack
+      const policyPack1 = await storage.createPolicyPack({
+        tenantId: tenant1.id,
+        name: "Standard Cancellation Policy",
+        description: "Default cancellation and no-show rules",
+        isDefault: true,
+      });
+      
+      // Create policy rules
+      await storage.createPolicyRule({
+        policyPackId: policyPack1.id,
+        ruleType: "late_cancel",
+        name: "24-Hour Late Cancel Fee",
+        description: "50% fee for cancellations within 24 hours",
+        conditionHoursBeforeStart: 24,
+        outcomeType: "fee",
+        outcomePercentage: "50.00",
+        priority: 10,
+      });
+      await storage.createPolicyRule({
+        policyPackId: policyPack1.id,
+        ruleType: "no_show",
+        name: "No-Show Fee",
+        description: "Full charge for no-shows",
+        conditionHoursBeforeStart: 0,
+        outcomeType: "fee",
+        outcomePercentage: "100.00",
+        priority: 20,
+      });
+      
+      res.json({
+        message: "Epic D seed data created successfully",
+        schedule: schedule1,
+        instance: instance1,
+        policyPack: policyPack1,
+      });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to seed Epic D data" });
+    }
+  });
+
   // ============ EPIC D: CLASS SCHEDULES (FRD-D-REQ-001) ============
   
   // Get class schedules for a tenant

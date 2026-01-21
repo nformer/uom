@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import {
   Package, FileText, Tags, DollarSign, Receipt, ClipboardList, 
   ShoppingCart, Building2, History, Settings, Users, CreditCard, Calculator,
-  UserPlus, User
+  UserPlus, User, Calendar, UserCheck, Shield
 } from "lucide-react";
 import {
   Sidebar,
@@ -45,6 +45,12 @@ const commerceItems = [
 const crmItems = [
   { title: "Leads", url: "/leads", icon: UserPlus },
   { title: "Member Portal", url: "/member-portal", icon: User },
+];
+
+const classItems = [
+  { title: "Class Schedules", url: "/class-schedules", icon: Calendar },
+  { title: "Roster/Attendance", url: "/roster-attendance", icon: UserCheck },
+  { title: "Policies", url: "/policies", icon: Shield },
 ];
 
 const governanceItems = [
@@ -157,6 +163,24 @@ export function AppSidebar() {
                 <SidebarMenuItem key={item.title}>
                   <SidebarMenuButton asChild isActive={location === item.url}>
                     <Link href={item.url} data-testid={`nav-${item.title.toLowerCase().replace(/\s/g, "-")}`}>
+                      <item.icon className="w-4 h-4" />
+                      <span>{item.title}</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
+          <SidebarGroupLabel>Classes</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {classItems.map((item) => (
+                <SidebarMenuItem key={item.title}>
+                  <SidebarMenuButton asChild isActive={location === item.url}>
+                    <Link href={item.url} data-testid={`nav-${item.title.toLowerCase().replace(/\s/g, "-").replace("/", "-")}`}>
                       <item.icon className="w-4 h-4" />
                       <span>{item.title}</span>
                     </Link>
