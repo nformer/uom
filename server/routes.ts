@@ -9,6 +9,11 @@ import {
   insertMembershipSchema,
   insertCreditBalanceSchema,
   insertCreditRedemptionSchema,
+  insertLeadSchema,
+  insertLeadTaskSchema,
+  insertConsentEntrySchema,
+  insertBookingSchema,
+  leadStageEnum,
 } from "@shared/schema";
 
 // Validation schemas derived from createInsertSchema (Epic B routes)
@@ -51,6 +56,43 @@ const creditRedemptionSchema = insertCreditRedemptionSchema
     chargeLineItemId: z.string().min(1, "Charge line item ID is required for credit redemption"),
     redeemedOfferingVersionId: z.string().min(1, "Redeemed offering version ID is required for credit redemption"),
   });
+
+// Epic C: Lead validation schemas (FRD-C-REQ-006)
+const leadCreateSchema = insertLeadSchema
+  .pick({ name: true, email: true, phone: true, interestType: true, source: true, notes: true, assignedTo: true })
+  .extend({
+    name: z.string().min(1, "Lead name is required"),
+    locationId: z.string().min(1, "Location ID is required"),
+  });
+
+const leadUpdateSchema = z.object({
+  stage: z.enum(leadStageEnum).optional(),
+  name: z.string().optional(),
+  email: z.string().optional(),
+  phone: z.string().optional(),
+  interestType: z.string().optional(),
+  notes: z.string().optional(),
+  assignedTo: z.string().optional(),
+});
+
+const leadTaskCreateSchema = insertLeadTaskSchema
+  .pick({ type: true, description: true, dueDate: true, createdBy: true })
+  .extend({
+    type: z.string().min(1, "Task type is required"),
+  });
+
+const consentCreateSchema = insertConsentEntrySchema
+  .pick({ channel: true, optedIn: true, source: true, userId: true, leadId: true })
+  .extend({
+    channel: z.enum(["email", "sms"]),
+  });
+
+const bookingCancelSchema = z.object({
+  cancelOutcome: z.enum(["none", "fee", "credit", "refund"]).optional(),
+  cancelOutcomeReason: z.string().optional(),
+  policySourceId: z.string().optional(),
+  policySourceLabel: z.string().optional(),
+});
 
 // Shared helper function for computing publish warnings (EA-REQ-009)
 async function computePublishWarnings(version: OfferingVersion): Promise<{ field: string; message: string }[]> {
@@ -1434,6 +1476,471 @@ export async function registerRoutes(
       });
     } catch (error) {
       res.status(500).json({ error: "Failed to get closeout details" });
+    }
+  });
+
+  // ============================================================================
+  // EPIC C: MEMBER EXPERIENCE + BASIC CRM ROUTES
+  // ============================================================================
+
+  // Leads (FRD-C-REQ-006)
+  app.get("/api/tenants/:tenantId/leads", async (req, res) => {
+    try {
+      const leads = await storage.getLeads(req.params.tenantId);
+      res.json(leads);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch leads" });
+    }
+  });
+
+  app.get("/api/leads/:id", async (req, res) => {
+    try {
+      const lead = await storage.getLead(req.params.id);
+      if (!lead) return res.status(404).json({ error: "Lead not found" });
+      
+      const tasks = await storage.getLeadTasks(lead.id);
+      res.json({ ...lead, tasks });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch lead" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/leads", async (req, res) => {
+    try {
+      const parsed = leadCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0].message });
+      }
+
+      const lead = await storage.createLead({
+        tenantId: req.params.tenantId,
+        ...parsed.data,
+      });
+
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        entityType: "lead",
+        entityId: lead.id,
+        eventType: "lead.created",
+        actorId: "system",
+        metadata: { channel: "admin", locationId: lead.locationId, source: lead.source },
+      });
+
+      res.status(201).json(lead);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create lead" });
+    }
+  });
+
+  app.put("/api/leads/:id", async (req, res) => {
+    try {
+      const parsed = leadUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0].message });
+      }
+
+      const existingLead = await storage.getLead(req.params.id);
+      if (!existingLead) return res.status(404).json({ error: "Lead not found" });
+
+      const previousStage = existingLead.stage || "new";
+      const newStage = parsed.data.stage;
+
+      if (newStage && newStage !== previousStage) {
+        const allowedTransitions: Record<string, string[]> = {
+          new: ["contacted", "lost"],
+          contacted: ["qualified", "lost"],
+          qualified: ["converted", "lost"],
+          converted: [],
+          lost: [],
+        };
+        
+        const allowed = allowedTransitions[previousStage] || [];
+        if (!allowed.includes(newStage)) {
+          return res.status(400).json({ 
+            error: `Invalid stage transition from '${previousStage}' to '${newStage}'. Allowed: ${allowed.join(", ") || "none"}` 
+          });
+        }
+      }
+
+      const lead = await storage.updateLead(req.params.id, parsed.data);
+
+      if (parsed.data.stage && parsed.data.stage !== previousStage) {
+        await storage.createAuditEvent({
+          tenantId: existingLead.tenantId,
+          entityType: "lead",
+          entityId: lead!.id,
+          eventType: "lead.stage_changed",
+          actorId: req.body.actorId || "system",
+          metadata: { channel: "admin", previousStage, newStage: parsed.data.stage },
+        });
+      }
+
+      res.json(lead);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update lead" });
+    }
+  });
+
+  // Lead conversion (FRD-C-REQ-006)
+  app.post("/api/leads/:id/convert", async (req, res) => {
+    try {
+      const lead = await storage.getLead(req.params.id);
+      if (!lead) return res.status(404).json({ error: "Lead not found" });
+
+      if (lead.stage === "converted") {
+        return res.status(400).json({ error: "Lead is already converted" });
+      }
+
+      const user = await storage.createUser({
+        tenantId: lead.tenantId,
+        email: lead.email || `${lead.id}@converted.local`,
+        name: lead.name,
+        role: "front_desk",
+        scopeType: "location",
+        scopeId: lead.locationId,
+      });
+
+      const updatedLead = await storage.updateLead(req.params.id, {
+        stage: "converted",
+        convertedUserId: user.id,
+        convertedAt: new Date(),
+      });
+
+      await storage.createAuditEvent({
+        tenantId: lead.tenantId,
+        entityType: "lead",
+        entityId: lead.id,
+        eventType: "lead.converted",
+        actorId: req.body.actorId || "system",
+        metadata: { channel: "admin", convertedUserId: user.id },
+      });
+
+      res.json({ lead: updatedLead, user });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to convert lead" });
+    }
+  });
+
+  // Lead Tasks
+  app.get("/api/leads/:leadId/tasks", async (req, res) => {
+    try {
+      const tasks = await storage.getLeadTasks(req.params.leadId);
+      res.json(tasks);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch tasks" });
+    }
+  });
+
+  app.post("/api/leads/:leadId/tasks", async (req, res) => {
+    try {
+      const lead = await storage.getLead(req.params.leadId);
+      if (!lead) return res.status(404).json({ error: "Lead not found" });
+
+      const parsed = leadTaskCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0].message });
+      }
+
+      const task = await storage.createLeadTask({
+        leadId: lead.id,
+        tenantId: lead.tenantId,
+        ...parsed.data,
+      });
+
+      res.status(201).json(task);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create task" });
+    }
+  });
+
+  app.put("/api/lead-tasks/:id", async (req, res) => {
+    try {
+      const { status, completedBy } = req.body;
+      const updateData: any = { status };
+      
+      if (status === "completed") {
+        updateData.completedAt = new Date();
+        updateData.completedBy = completedBy;
+      }
+
+      const task = await storage.updateLeadTask(req.params.id, updateData);
+      if (!task) return res.status(404).json({ error: "Task not found" });
+      res.json(task);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update task" });
+    }
+  });
+
+  // Consent Entries (FRD-C-REQ-005)
+  app.get("/api/tenants/:tenantId/consent-entries", async (req, res) => {
+    try {
+      const { userId } = req.query;
+      const entries = await storage.getConsentEntries(req.params.tenantId, userId as string | undefined);
+      res.json(entries);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch consent entries" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/consent-entries", async (req, res) => {
+    try {
+      const parsed = consentCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0].message });
+      }
+
+      const entry = await storage.createConsentEntry({
+        tenantId: req.params.tenantId,
+        ...parsed.data,
+        optedInAt: parsed.data.optedIn ? new Date() : undefined,
+      });
+
+      res.status(201).json(entry);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create consent entry" });
+    }
+  });
+
+  app.put("/api/consent-entries/:id", async (req, res) => {
+    try {
+      const { optedIn } = req.body;
+      const updateData: any = { optedIn };
+      
+      if (optedIn) {
+        updateData.optedInAt = new Date();
+        updateData.optedOutAt = null;
+      } else {
+        updateData.optedOutAt = new Date();
+      }
+
+      const entry = await storage.updateConsentEntry(req.params.id, updateData);
+      if (!entry) return res.status(404).json({ error: "Consent entry not found" });
+      res.json(entry);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update consent entry" });
+    }
+  });
+
+  // Notification Events (PHI-safe)
+  app.get("/api/tenants/:tenantId/notification-events", async (req, res) => {
+    try {
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : 100;
+      const events = await storage.getNotificationEvents(req.params.tenantId, limit);
+      res.json(events);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch notification events" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/notification-events", async (req, res) => {
+    try {
+      const { recipientId, recipientType, channel, notificationType, relatedEntityType, relatedEntityId } = req.body;
+
+      const event = await storage.createNotificationEvent({
+        tenantId: req.params.tenantId,
+        recipientId,
+        recipientType,
+        channel,
+        notificationType,
+        status: "pending",
+        relatedEntityType,
+        relatedEntityId,
+      });
+
+      res.status(201).json(event);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create notification event" });
+    }
+  });
+
+  // Delegations (EC-REQ-003)
+  app.get("/api/tenants/:tenantId/delegations", async (req, res) => {
+    try {
+      const { guardianId } = req.query;
+      const delegations = await storage.getDelegations(req.params.tenantId, guardianId as string | undefined);
+      res.json(delegations);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch delegations" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/delegations", async (req, res) => {
+    try {
+      const { guardianId, dependentId, canBook, canPay, canViewReceipts, grantedBy } = req.body;
+
+      if (!guardianId || !dependentId) {
+        return res.status(400).json({ error: "Guardian ID and dependent ID are required" });
+      }
+
+      const delegation = await storage.createDelegation({
+        tenantId: req.params.tenantId,
+        guardianId,
+        dependentId,
+        canBook: canBook ?? true,
+        canPay: canPay ?? true,
+        canViewReceipts: canViewReceipts ?? true,
+        grantedBy,
+      });
+
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        entityType: "delegation",
+        entityId: delegation.id,
+        eventType: "user.delegation_granted",
+        actorId: grantedBy || "system",
+        metadata: { channel: "admin", guardianId, dependentId },
+      });
+
+      res.status(201).json(delegation);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create delegation" });
+    }
+  });
+
+  app.put("/api/delegations/:id/revoke", async (req, res) => {
+    try {
+      const delegation = await storage.updateDelegation(req.params.id, {
+        revokedAt: new Date(),
+      });
+
+      if (!delegation) return res.status(404).json({ error: "Delegation not found" });
+
+      await storage.createAuditEvent({
+        tenantId: delegation.tenantId,
+        entityType: "delegation",
+        entityId: delegation.id,
+        eventType: "user.delegation_revoked",
+        actorId: req.body.actorId || "system",
+        metadata: { channel: "admin", guardianId: delegation.guardianId, dependentId: delegation.dependentId },
+      });
+
+      res.json(delegation);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to revoke delegation" });
+    }
+  });
+
+  // Booking cancel with policy transparency (FRD-C-REQ-004)
+  app.get("/api/bookings/:id", async (req, res) => {
+    try {
+      const booking = await storage.getBooking(req.params.id);
+      if (!booking) return res.status(404).json({ error: "Booking not found" });
+
+      const version = await storage.getOfferingVersion(booking.offeringVersionId);
+      res.json({ ...booking, offeringVersion: version });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch booking" });
+    }
+  });
+
+  app.post("/api/bookings/:id/cancel", async (req, res) => {
+    try {
+      const booking = await storage.getBooking(req.params.id);
+      if (!booking) return res.status(404).json({ error: "Booking not found" });
+
+      if (booking.status === "cancelled") {
+        return res.status(400).json({ error: "Booking is already cancelled" });
+      }
+
+      const parsed = bookingCancelSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0].message });
+      }
+
+      const updatedBooking = await storage.updateBooking(req.params.id, {
+        status: "cancelled",
+        cancelledAt: new Date(),
+        cancelOutcome: parsed.data.cancelOutcome || "none",
+        cancelOutcomeReason: parsed.data.cancelOutcomeReason,
+        policySourceId: parsed.data.policySourceId,
+        policySourceLabel: parsed.data.policySourceLabel || "Site policy",
+      });
+
+      await storage.createAuditEvent({
+        tenantId: booking.tenantId,
+        entityType: "booking",
+        entityId: booking.id,
+        eventType: "booking.cancelled",
+        actorId: req.body.actorId || "system",
+        metadata: {
+          channel: req.body.channel || "member",
+          cancelOutcome: parsed.data.cancelOutcome || "none",
+          policySourceLabel: parsed.data.policySourceLabel || "Site policy",
+        },
+      });
+
+      res.json(updatedBooking);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to cancel booking" });
+    }
+  });
+
+  // Member Portal: Get bookings by customer email (FRD-C-REQ-002)
+  app.get("/api/tenants/:tenantId/member/bookings", async (req, res) => {
+    try {
+      const { email } = req.query;
+      if (!email) {
+        return res.status(400).json({ error: "Email is required" });
+      }
+
+      const bookings = await storage.getBookingsByCustomer(req.params.tenantId, email as string);
+      
+      const enrichedBookings = await Promise.all(bookings.map(async (booking) => {
+        const version = await storage.getOfferingVersion(booking.offeringVersionId);
+        return { ...booking, offeringVersion: version };
+      }));
+
+      res.json(enrichedBookings);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch member bookings" });
+    }
+  });
+
+  // Member Portal: Get charges/receipts by customer email (FRD-C-REQ-003)
+  app.get("/api/tenants/:tenantId/member/receipts", async (req, res) => {
+    try {
+      const { email } = req.query;
+      if (!email) {
+        return res.status(400).json({ error: "Email is required" });
+      }
+
+      const allCharges = await storage.getCharges(req.params.tenantId);
+      const memberCharges = allCharges.filter(c => c.customerEmail === email && c.status !== "quoted");
+
+      const receipts = await Promise.all(memberCharges.map(async (charge) => {
+        const lineItems = await storage.getChargeLineItems(charge.id);
+        const adjustments = await storage.getAdjustments(charge.id);
+        const refunds = await storage.getRefunds(charge.id);
+        return { ...charge, lineItems, adjustments, refunds };
+      }));
+
+      res.json(receipts);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch member receipts" });
+    }
+  });
+
+  // Member Portal: Get memberships and credit balances by customer email (EC-REQ-008)
+  app.get("/api/tenants/:tenantId/member/account", async (req, res) => {
+    try {
+      const { email } = req.query;
+      if (!email) {
+        return res.status(400).json({ error: "Email is required" });
+      }
+
+      const allMemberships = await storage.getMemberships(req.params.tenantId);
+      const memberMemberships = allMemberships.filter(m => m.customerEmail === email);
+
+      const creditBalances = await storage.getCreditBalancesByCustomer(req.params.tenantId, email as string);
+
+      const enrichedMemberships = await Promise.all(memberMemberships.map(async (membership) => {
+        const version = await storage.getOfferingVersion(membership.offeringVersionId);
+        return { ...membership, offeringVersion: version };
+      }));
+
+      res.json({ memberships: enrichedMemberships, creditBalances });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch member account" });
     }
   });
 

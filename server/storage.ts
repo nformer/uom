@@ -4,12 +4,15 @@ import {
   tenants, businessEntities, locations, users, categories, taxCategories, revenueCategories,
   offerings, offeringVersions, auditEvents, charges, chargeLineItems, adjustments, refunds, bookings,
   memberships, creditBalances, creditRedemptions, paymentAttempts,
+  leads, leadTasks, consentEntries, notificationEvents, delegations,
   type Tenant, type BusinessEntity, type Location, type User, type Category, type TaxCategory, type RevenueCategory,
   type Offering, type OfferingVersion, type AuditEvent, type Charge, type ChargeLineItem, type Adjustment, type Refund, type Booking,
   type Membership, type CreditBalance, type CreditRedemption, type PaymentAttempt,
+  type Lead, type LeadTask, type ConsentEntry, type NotificationEvent, type Delegation,
   type InsertTenant, type InsertBusinessEntity, type InsertLocation, type InsertUser, type InsertCategory, type InsertTaxCategory, type InsertRevenueCategory,
   type InsertOffering, type InsertOfferingVersion, type InsertAuditEvent, type InsertCharge, type InsertChargeLineItem, type InsertAdjustment, type InsertRefund, type InsertBooking,
-  type InsertMembership, type InsertCreditBalance, type InsertCreditRedemption, type InsertPaymentAttempt
+  type InsertMembership, type InsertCreditBalance, type InsertCreditRedemption, type InsertPaymentAttempt,
+  type InsertLead, type InsertLeadTask, type InsertConsentEntry, type InsertNotificationEvent, type InsertDelegation
 } from "@shared/schema";
 
 export interface IStorage {
@@ -123,6 +126,36 @@ export interface IStorage {
     payLaterCount: number;
     compCount: number;
   }>;
+
+  // Epic C: Leads (FRD-C-REQ-006)
+  getLeads(tenantId: string): Promise<Lead[]>;
+  getLead(id: string): Promise<Lead | undefined>;
+  createLead(data: InsertLead): Promise<Lead>;
+  updateLead(id: string, data: Partial<InsertLead>): Promise<Lead | undefined>;
+
+  // Epic C: Lead Tasks
+  getLeadTasks(leadId: string): Promise<LeadTask[]>;
+  createLeadTask(data: InsertLeadTask): Promise<LeadTask>;
+  updateLeadTask(id: string, data: Partial<InsertLeadTask>): Promise<LeadTask | undefined>;
+
+  // Epic C: Consent Entries (FRD-C-REQ-005)
+  getConsentEntries(tenantId: string, userId?: string): Promise<ConsentEntry[]>;
+  createConsentEntry(data: InsertConsentEntry): Promise<ConsentEntry>;
+  updateConsentEntry(id: string, data: Partial<InsertConsentEntry>): Promise<ConsentEntry | undefined>;
+
+  // Epic C: Notification Events
+  getNotificationEvents(tenantId: string, limit?: number): Promise<NotificationEvent[]>;
+  createNotificationEvent(data: InsertNotificationEvent): Promise<NotificationEvent>;
+
+  // Epic C: Delegations (EC-REQ-003)
+  getDelegations(tenantId: string, guardianId?: string): Promise<Delegation[]>;
+  createDelegation(data: InsertDelegation): Promise<Delegation>;
+  updateDelegation(id: string, data: Partial<InsertDelegation>): Promise<Delegation | undefined>;
+
+  // Epic C: Bookings with cancel support
+  getBooking(id: string): Promise<Booking | undefined>;
+  updateBooking(id: string, data: Partial<InsertBooking>): Promise<Booking | undefined>;
+  getBookingsByCustomer(tenantId: string, customerEmail: string): Promise<Booking[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -477,6 +510,106 @@ export class DatabaseStorage implements IStorage {
       payLaterCount: committedCharges.filter(c => c.isPayLater).length,
       compCount: committedCharges.filter(c => c.isComp).length,
     };
+  }
+
+  // Epic C: Leads (FRD-C-REQ-006)
+  async getLeads(tenantId: string): Promise<Lead[]> {
+    return db.select().from(leads).where(eq(leads.tenantId, tenantId)).orderBy(desc(leads.createdAt));
+  }
+
+  async getLead(id: string): Promise<Lead | undefined> {
+    const [lead] = await db.select().from(leads).where(eq(leads.id, id));
+    return lead;
+  }
+
+  async createLead(data: InsertLead): Promise<Lead> {
+    const [lead] = await db.insert(leads).values(data).returning();
+    return lead;
+  }
+
+  async updateLead(id: string, data: Partial<InsertLead>): Promise<Lead | undefined> {
+    const [lead] = await db.update(leads).set({ ...data, updatedAt: new Date() }).where(eq(leads.id, id)).returning();
+    return lead;
+  }
+
+  // Epic C: Lead Tasks
+  async getLeadTasks(leadId: string): Promise<LeadTask[]> {
+    return db.select().from(leadTasks).where(eq(leadTasks.leadId, leadId)).orderBy(desc(leadTasks.createdAt));
+  }
+
+  async createLeadTask(data: InsertLeadTask): Promise<LeadTask> {
+    const [task] = await db.insert(leadTasks).values(data).returning();
+    return task;
+  }
+
+  async updateLeadTask(id: string, data: Partial<InsertLeadTask>): Promise<LeadTask | undefined> {
+    const [task] = await db.update(leadTasks).set(data).where(eq(leadTasks.id, id)).returning();
+    return task;
+  }
+
+  // Epic C: Consent Entries (FRD-C-REQ-005)
+  async getConsentEntries(tenantId: string, userId?: string): Promise<ConsentEntry[]> {
+    if (userId) {
+      return db.select().from(consentEntries).where(and(eq(consentEntries.tenantId, tenantId), eq(consentEntries.userId, userId)));
+    }
+    return db.select().from(consentEntries).where(eq(consentEntries.tenantId, tenantId));
+  }
+
+  async createConsentEntry(data: InsertConsentEntry): Promise<ConsentEntry> {
+    const [entry] = await db.insert(consentEntries).values(data).returning();
+    return entry;
+  }
+
+  async updateConsentEntry(id: string, data: Partial<InsertConsentEntry>): Promise<ConsentEntry | undefined> {
+    const [entry] = await db.update(consentEntries).set({ ...data, updatedAt: new Date() }).where(eq(consentEntries.id, id)).returning();
+    return entry;
+  }
+
+  // Epic C: Notification Events
+  async getNotificationEvents(tenantId: string, limit?: number): Promise<NotificationEvent[]> {
+    const query = db.select().from(notificationEvents).where(eq(notificationEvents.tenantId, tenantId)).orderBy(desc(notificationEvents.createdAt));
+    if (limit) {
+      return query.limit(limit);
+    }
+    return query;
+  }
+
+  async createNotificationEvent(data: InsertNotificationEvent): Promise<NotificationEvent> {
+    const [event] = await db.insert(notificationEvents).values(data).returning();
+    return event;
+  }
+
+  // Epic C: Delegations (EC-REQ-003)
+  async getDelegations(tenantId: string, guardianId?: string): Promise<Delegation[]> {
+    if (guardianId) {
+      return db.select().from(delegations).where(and(eq(delegations.tenantId, tenantId), eq(delegations.guardianId, guardianId)));
+    }
+    return db.select().from(delegations).where(eq(delegations.tenantId, tenantId));
+  }
+
+  async createDelegation(data: InsertDelegation): Promise<Delegation> {
+    const [delegation] = await db.insert(delegations).values(data).returning();
+    return delegation;
+  }
+
+  async updateDelegation(id: string, data: Partial<InsertDelegation>): Promise<Delegation | undefined> {
+    const [delegation] = await db.update(delegations).set(data).where(eq(delegations.id, id)).returning();
+    return delegation;
+  }
+
+  // Epic C: Bookings with cancel support
+  async getBooking(id: string): Promise<Booking | undefined> {
+    const [booking] = await db.select().from(bookings).where(eq(bookings.id, id));
+    return booking;
+  }
+
+  async updateBooking(id: string, data: Partial<InsertBooking>): Promise<Booking | undefined> {
+    const [booking] = await db.update(bookings).set(data).where(eq(bookings.id, id)).returning();
+    return booking;
+  }
+
+  async getBookingsByCustomer(tenantId: string, customerEmail: string): Promise<Booking[]> {
+    return db.select().from(bookings).where(and(eq(bookings.tenantId, tenantId), eq(bookings.customerEmail, customerEmail))).orderBy(desc(bookings.scheduledAt));
   }
 }
 

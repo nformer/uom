@@ -296,16 +296,120 @@ export const paymentAttempts = pgTable("payment_attempts", {
 // BOOKINGS (Minimal for demo - references OfferingVersion)
 // ============================================================================
 
+export const bookingStatusEnum = ["confirmed", "cancelled", "no_show", "completed"] as const;
+export const bookingCancelOutcomeEnum = ["none", "fee", "credit", "refund"] as const;
+
 export const bookings = pgTable("bookings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
   locationId: varchar("location_id").notNull().references(() => locations.id),
   offeringVersionId: varchar("offering_version_id").notNull().references(() => offeringVersions.id),
   chargeId: varchar("charge_id").references(() => charges.id),
+  customerId: varchar("customer_id"),
   customerName: text("customer_name").notNull(),
   customerEmail: text("customer_email"),
   scheduledAt: timestamp("scheduled_at").notNull(),
   status: text("status").notNull().default("confirmed"),
+  cancelledAt: timestamp("cancelled_at"),
+  cancelOutcome: text("cancel_outcome"),
+  cancelOutcomeReason: text("cancel_outcome_reason"),
+  policySourceId: varchar("policy_source_id"),
+  policySourceLabel: text("policy_source_label"),
+  channel: text("channel").notNull().default("pos"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
+// EPIC C: MEMBER EXPERIENCE + BASIC CRM
+// ============================================================================
+
+// Leads (FRD-C-REQ-006: Basic CRM pipeline)
+export const leadStageEnum = ["new", "contacted", "trial", "converted", "lost"] as const;
+
+export const leads = pgTable("leads", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  locationId: varchar("location_id").notNull().references(() => locations.id),
+  name: text("name").notNull(),
+  email: text("email"),
+  phone: text("phone"),
+  interestType: text("interest_type"),
+  stage: text("stage").notNull().default("new"),
+  source: text("source"),
+  notes: text("notes"),
+  convertedUserId: varchar("converted_user_id"),
+  convertedAt: timestamp("converted_at"),
+  assignedTo: varchar("assigned_to"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Lead Tasks (CRM pipeline tasks)
+export const leadTaskStatusEnum = ["pending", "completed", "cancelled"] as const;
+
+export const leadTasks = pgTable("lead_tasks", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  leadId: varchar("lead_id").notNull().references(() => leads.id),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  type: text("type").notNull(),
+  description: text("description"),
+  dueDate: timestamp("due_date"),
+  status: text("status").notNull().default("pending"),
+  completedAt: timestamp("completed_at"),
+  completedBy: varchar("completed_by"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Consent Entries (FRD-C-REQ-005: Consent-managed messaging)
+export const consentChannelEnum = ["email", "sms"] as const;
+
+export const consentEntries = pgTable("consent_entries", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  userId: varchar("user_id"),
+  leadId: varchar("lead_id"),
+  channel: text("channel").notNull(),
+  optedIn: boolean("opted_in").notNull().default(false),
+  optedInAt: timestamp("opted_in_at"),
+  optedOutAt: timestamp("opted_out_at"),
+  source: text("source"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Notification Events (PHI-safe delivery tracking)
+export const notificationStatusEnum = ["pending", "sent", "delivered", "failed", "suppressed"] as const;
+
+export const notificationEvents = pgTable("notification_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  recipientId: varchar("recipient_id"),
+  recipientType: text("recipient_type"),
+  channel: text("channel").notNull(),
+  notificationType: text("notification_type").notNull(),
+  status: text("status").notNull().default("pending"),
+  providerRef: text("provider_ref"),
+  failureReason: text("failure_reason"),
+  suppressedReason: text("suppressed_reason"),
+  relatedEntityType: text("related_entity_type"),
+  relatedEntityId: varchar("related_entity_id"),
+  sentAt: timestamp("sent_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Delegations (Guardian/dependent relationships - EC-REQ-003)
+export const delegations = pgTable("delegations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  guardianId: varchar("guardian_id").notNull(),
+  dependentId: varchar("dependent_id").notNull(),
+  canBook: boolean("can_book").notNull().default(true),
+  canPay: boolean("can_pay").notNull().default(true),
+  canViewReceipts: boolean("can_view_receipts").notNull().default(true),
+  grantedAt: timestamp("granted_at").defaultNow().notNull(),
+  revokedAt: timestamp("revoked_at"),
+  grantedBy: varchar("granted_by"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -326,6 +430,10 @@ export const tenantsRelations = relations(tenants, ({ many }) => ({
   bookings: many(bookings),
   memberships: many(memberships),
   creditBalances: many(creditBalances),
+  leads: many(leads),
+  consentEntries: many(consentEntries),
+  notificationEvents: many(notificationEvents),
+  delegations: many(delegations),
 }));
 
 export const businessEntitiesRelations = relations(businessEntities, ({ one, many }) => ({
@@ -413,6 +521,30 @@ export const paymentAttemptsRelations = relations(paymentAttempts, ({ one }) => 
   charge: one(charges, { fields: [paymentAttempts.chargeId], references: [charges.id] }),
 }));
 
+// Epic C Relations
+export const leadsRelations = relations(leads, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [leads.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [leads.locationId], references: [locations.id] }),
+  tasks: many(leadTasks),
+}));
+
+export const leadTasksRelations = relations(leadTasks, ({ one }) => ({
+  lead: one(leads, { fields: [leadTasks.leadId], references: [leads.id] }),
+  tenant: one(tenants, { fields: [leadTasks.tenantId], references: [tenants.id] }),
+}));
+
+export const consentEntriesRelations = relations(consentEntries, ({ one }) => ({
+  tenant: one(tenants, { fields: [consentEntries.tenantId], references: [tenants.id] }),
+}));
+
+export const notificationEventsRelations = relations(notificationEvents, ({ one }) => ({
+  tenant: one(tenants, { fields: [notificationEvents.tenantId], references: [tenants.id] }),
+}));
+
+export const delegationsRelations = relations(delegations, ({ one }) => ({
+  tenant: one(tenants, { fields: [delegations.tenantId], references: [tenants.id] }),
+}));
+
 // ============================================================================
 // INSERT SCHEMAS & TYPES
 // ============================================================================
@@ -437,6 +569,13 @@ export const insertCreditBalanceSchema = createInsertSchema(creditBalances).omit
 export const insertCreditRedemptionSchema = createInsertSchema(creditRedemptions).omit({ id: true, createdAt: true });
 export const insertPaymentAttemptSchema = createInsertSchema(paymentAttempts).omit({ id: true, createdAt: true });
 
+// Epic C Insert Schemas
+export const insertLeadSchema = createInsertSchema(leads).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertLeadTaskSchema = createInsertSchema(leadTasks).omit({ id: true, createdAt: true });
+export const insertConsentEntrySchema = createInsertSchema(consentEntries).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertNotificationEventSchema = createInsertSchema(notificationEvents).omit({ id: true, createdAt: true });
+export const insertDelegationSchema = createInsertSchema(delegations).omit({ id: true, createdAt: true });
+
 export type InsertTenant = z.infer<typeof insertTenantSchema>;
 export type InsertBusinessEntity = z.infer<typeof insertBusinessEntitySchema>;
 export type InsertLocation = z.infer<typeof insertLocationSchema>;
@@ -457,6 +596,13 @@ export type InsertCreditBalance = z.infer<typeof insertCreditBalanceSchema>;
 export type InsertCreditRedemption = z.infer<typeof insertCreditRedemptionSchema>;
 export type InsertPaymentAttempt = z.infer<typeof insertPaymentAttemptSchema>;
 
+// Epic C Insert Types
+export type InsertLead = z.infer<typeof insertLeadSchema>;
+export type InsertLeadTask = z.infer<typeof insertLeadTaskSchema>;
+export type InsertConsentEntry = z.infer<typeof insertConsentEntrySchema>;
+export type InsertNotificationEvent = z.infer<typeof insertNotificationEventSchema>;
+export type InsertDelegation = z.infer<typeof insertDelegationSchema>;
+
 export type Tenant = typeof tenants.$inferSelect;
 export type BusinessEntity = typeof businessEntities.$inferSelect;
 export type Location = typeof locations.$inferSelect;
@@ -476,6 +622,13 @@ export type Membership = typeof memberships.$inferSelect;
 export type CreditBalance = typeof creditBalances.$inferSelect;
 export type CreditRedemption = typeof creditRedemptions.$inferSelect;
 export type PaymentAttempt = typeof paymentAttempts.$inferSelect;
+
+// Epic C Select Types
+export type Lead = typeof leads.$inferSelect;
+export type LeadTask = typeof leadTasks.$inferSelect;
+export type ConsentEntry = typeof consentEntries.$inferSelect;
+export type NotificationEvent = typeof notificationEvents.$inferSelect;
+export type Delegation = typeof delegations.$inferSelect;
 
 // Validation schemas for publish gating
 export const publishValidationSchema = z.object({

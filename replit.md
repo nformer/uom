@@ -4,6 +4,7 @@
 A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 - **Epic A**: Unified Offering Model with draft/publish/versioning workflow
 - **Epic B**: Baseline Commerce and POS with memberships, credit packs, and closeout
+- **Epic C**: Member Experience + Basic CRM with leads, consent tracking, booking cancellation, and member portal
 - **Identity Basics**: Multi-tenant hierarchy and RBAC with scopes
 - **Audit Logging**: Append-only evidence-grade audit trail
 - **UCE-lite Charge Engine**: Quote/Commit/Adjust/Refund workflow
@@ -51,6 +52,11 @@ A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 - **credit_balances**: Credit pack balances per customer (EB-REQ-003)
 - **credit_redemptions**: Per-line-item credit usage linked to charge/version (EB-REQ-004)
 - **payment_attempts**: Tokenized payment tracking (FRD-B-REQ-002)
+- **leads**: CRM pipeline with stage tracking (new/contacted/qualified/converted/lost) (FRD-C-REQ-006)
+- **lead_tasks**: Follow-up tasks for lead nurturing
+- **consent_entries**: SMS/email opt-in/out with timestamps (FRD-C-REQ-005)
+- **notification_events**: PHI-safe notification delivery tracking
+- **delegations**: Guardian/dependent relationships for booking/payment permissions (EC-REQ-003)
 
 ## API Endpoints
 ### Epic A
@@ -77,6 +83,23 @@ A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 - `GET /api/tenants/:id/closeout/summary` - Daily reconciliation summary (FRD-B-REQ-005)
 - `GET /api/tenants/:id/closeout/details` - Charge drilldown by date/location
 
+### Epic C
+- `GET/POST /api/tenants/:id/leads` - Lead management (FRD-C-REQ-006)
+- `GET/PUT /api/leads/:id` - Lead detail and stage updates
+- `POST /api/leads/:id/convert` - Convert lead to customer
+- `GET/POST /api/leads/:leadId/tasks` - Lead task management
+- `PUT /api/lead-tasks/:id` - Update task status
+- `GET/POST /api/tenants/:id/consent-entries` - Consent tracking (FRD-C-REQ-005)
+- `PUT /api/consent-entries/:id` - Update opt-in/out status
+- `GET/POST /api/tenants/:id/notification-events` - PHI-safe notification tracking
+- `GET/POST /api/tenants/:id/delegations` - Guardian/dependent management (EC-REQ-003)
+- `PUT /api/delegations/:id/revoke` - Revoke delegation
+- `GET /api/bookings/:id` - Booking with version details
+- `POST /api/bookings/:id/cancel` - Cancel with policy transparency (FRD-C-REQ-004)
+- `GET /api/tenants/:id/member/bookings?email=` - Member portal bookings (FRD-C-REQ-002)
+- `GET /api/tenants/:id/member/receipts?email=` - Member portal receipts (FRD-C-REQ-003)
+- `GET /api/tenants/:id/member/account?email=` - Member portal account info (EC-REQ-008)
+
 ## Frontend Pages
 ### Epic A
 1. **Offerings**: List/create offerings, view status badges
@@ -92,6 +115,10 @@ A working prototype of a multi-tenant B2B SaaS operations platform featuring:
 9. **Memberships**: Status lifecycle management with reason codes (EB-REQ-002)
 10. **Credit Packs**: Balance tracking and usage history (EB-REQ-003)
 11. **Closeout**: Daily reconciliation with transaction drilldown (FRD-B-REQ-005)
+
+### Epic C
+12. **Leads**: CRM pipeline with kanban-style stage management and lead conversion (FRD-C-REQ-006)
+13. **Member Portal**: Self-service bookings, receipts, and account info with cancellation (FRD-C-REQ-002/003/004)
 
 ## Running the Project
 ```bash
@@ -118,6 +145,11 @@ POST to `/api/seed` to create demo data:
 8. **Multi-line-item credit redemption**: Credits are iteratively applied across all eligible line items (class/appointment types) until exhausted
 9. **Membership status lifecycle**: Zod validation enforces enum values and reason codes with timestamps (EB-REQ-002)
 10. **Payment tokenization-only**: No raw card data stored; tokens only for PCI compliance (FRD-B-REQ-002)
+11. **Lead stage workflow**: Leads progress through new→contacted→qualified→converted/lost with audit trail (FRD-C-REQ-006)
+12. **Booking cancellation transparency**: Cancel outcome (none/fee/credit/refund) with policySourceId/policySourceLabel (FRD-C-REQ-004)
+13. **Consent tracking with timestamps**: Separate optedInAt/optedOutAt for SMS and email channels (FRD-C-REQ-005)
+14. **Member portal email-based access**: Simple email lookup for bookings, receipts, and account info (FRD-C-REQ-002/003)
+15. **Delegation permissions**: Guardian/dependent relationships with canBook/canPay/canViewReceipts flags (EC-REQ-003)
 
 ## Prototype Limitations (Out of Scope)
 - **Authentication/Authorization**: API routes are public; RBAC enforcement is modeled in schema but not enforced at runtime
@@ -141,3 +173,10 @@ End-to-end test validated:
 - Credit redemption in POS checkout with multi-line-item support
 - Pay-later and comp checkout options with reason codes
 - Closeout daily reconciliation summary and drilldown
+
+### Epic C
+- Leads page with kanban-style pipeline view
+- Lead creation and stage advancement
+- Member Portal with email-based access
+- Booking, receipt, and account tab navigation
+- Booking cancellation with policy transparency
