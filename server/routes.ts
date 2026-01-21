@@ -300,7 +300,7 @@ export async function registerRoutes(
   });
 
   // ============================================================================
-  // USERS
+  // USERS (UM-REQ-001 to UM-REQ-006: User Management)
   // ============================================================================
 
   app.get("/api/tenants/:tenantId/users", async (req, res) => {
@@ -309,6 +309,331 @@ export async function registerRoutes(
       res.json(users);
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch users" });
+    }
+  });
+
+  // UM-REQ-001: Search users by email, phone, name, role
+  app.get("/api/tenants/:tenantId/users/search", async (req, res) => {
+    try {
+      const query = req.query.q as string || "";
+      const users = await storage.searchUsers(req.params.tenantId, query);
+      res.json(users);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to search users" });
+    }
+  });
+
+  app.get("/api/users/:userId", async (req, res) => {
+    try {
+      const user = await storage.getUser(req.params.userId);
+      if (!user) return res.status(404).json({ error: "User not found" });
+      res.json(user);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch user" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/users", async (req, res) => {
+    try {
+      const user = await storage.createUser({ ...req.body, tenantId: req.params.tenantId });
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "user.created",
+        entityType: "user",
+        entityId: user.id,
+        afterSnapshot: user,
+        reason: "User created"
+      });
+      res.status(201).json(user);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create user" });
+    }
+  });
+
+  app.put("/api/users/:userId", async (req, res) => {
+    try {
+      const beforeUser = await storage.getUser(req.params.userId);
+      const user = await storage.updateUser(req.params.userId, req.body);
+      if (!user) return res.status(404).json({ error: "User not found" });
+      await storage.createAuditEvent({
+        tenantId: user.tenantId,
+        eventType: "user.updated",
+        entityType: "user",
+        entityId: user.id,
+        beforeSnapshot: beforeUser,
+        afterSnapshot: user,
+        reason: "User updated"
+      });
+      res.json(user);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update user" });
+    }
+  });
+
+  // UM-REQ-003: Deactivation revokes access while preserving audit trail
+  app.post("/api/users/:userId/deactivate", async (req, res) => {
+    try {
+      const { deactivatedBy, reason } = req.body;
+      const beforeUser = await storage.getUser(req.params.userId);
+      const user = await storage.deactivateUser(req.params.userId, deactivatedBy, reason);
+      if (!user) return res.status(404).json({ error: "User not found" });
+      await storage.createAuditEvent({
+        tenantId: user.tenantId,
+        eventType: "user.deactivated",
+        entityType: "user",
+        entityId: user.id,
+        actorId: deactivatedBy,
+        beforeSnapshot: beforeUser,
+        afterSnapshot: user,
+        reason: reason || "User deactivated"
+      });
+      res.json(user);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to deactivate user" });
+    }
+  });
+
+  // ============================================================================
+  // STAFF INVITATIONS (UM-REQ-002: Invite-only onboarding)
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/staff-invitations", async (req, res) => {
+    try {
+      const invitations = await storage.getStaffInvitations(req.params.tenantId);
+      res.json(invitations);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch invitations" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/staff-invitations", async (req, res) => {
+    try {
+      const token = crypto.randomUUID();
+      const expiresAt = new Date();
+      expiresAt.setDate(expiresAt.getDate() + 7); // 7-day expiration
+      
+      const invitation = await storage.createStaffInvitation({
+        ...req.body,
+        tenantId: req.params.tenantId,
+        token,
+        expiresAt,
+        status: "pending"
+      });
+      
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "staff_invitation.created",
+        entityType: "staff_invitation",
+        entityId: invitation.id,
+        actorId: req.body.invitedBy,
+        afterSnapshot: invitation,
+        reason: `Staff invitation sent to ${req.body.email}`
+      });
+      
+      res.status(201).json(invitation);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create invitation" });
+    }
+  });
+
+  app.post("/api/staff-invitations/:invitationId/accept", async (req, res) => {
+    try {
+      const invitation = await storage.getStaffInvitation(req.params.invitationId);
+      if (!invitation) return res.status(404).json({ error: "Invitation not found" });
+      if (invitation.status !== "pending") return res.status(400).json({ error: "Invitation already processed" });
+      if (new Date() > invitation.expiresAt) {
+        await storage.updateStaffInvitation(invitation.id, { status: "expired" });
+        return res.status(400).json({ error: "Invitation expired" });
+      }
+      
+      // Create user from invitation
+      const user = await storage.createUser({
+        tenantId: invitation.tenantId,
+        email: invitation.email,
+        name: invitation.name || invitation.email,
+        role: invitation.role,
+        scopeType: invitation.scopeType,
+        scopeId: invitation.scopeId,
+        status: "active"
+      });
+      
+      // Update invitation as accepted
+      const updatedInvitation = await storage.updateStaffInvitation(invitation.id, {
+        status: "accepted",
+        acceptedAt: new Date(),
+        acceptedUserId: user.id
+      });
+      
+      await storage.createAuditEvent({
+        tenantId: invitation.tenantId,
+        eventType: "staff_invitation.accepted",
+        entityType: "staff_invitation",
+        entityId: invitation.id,
+        afterSnapshot: updatedInvitation,
+        reason: `Staff invitation accepted by ${invitation.email}`
+      });
+      
+      res.json({ invitation: updatedInvitation, user });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to accept invitation" });
+    }
+  });
+
+  app.post("/api/staff-invitations/:invitationId/revoke", async (req, res) => {
+    try {
+      const { revokedBy } = req.body;
+      const invitation = await storage.getStaffInvitation(req.params.invitationId);
+      if (!invitation) return res.status(404).json({ error: "Invitation not found" });
+      
+      const updatedInvitation = await storage.updateStaffInvitation(invitation.id, {
+        status: "revoked",
+        revokedAt: new Date(),
+        revokedBy
+      });
+      
+      await storage.createAuditEvent({
+        tenantId: invitation.tenantId,
+        eventType: "staff_invitation.revoked",
+        entityType: "staff_invitation",
+        entityId: invitation.id,
+        actorId: revokedBy,
+        afterSnapshot: updatedInvitation,
+        reason: `Staff invitation revoked for ${invitation.email}`
+      });
+      
+      res.json(updatedInvitation);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to revoke invitation" });
+    }
+  });
+
+  // ============================================================================
+  // ROLE ASSIGNMENTS (UM-REQ-004, UM-REQ-005: Scoped role assignments with audit)
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/role-assignments", async (req, res) => {
+    try {
+      const assignments = await storage.getRoleAssignments(req.params.tenantId);
+      res.json(assignments);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch role assignments" });
+    }
+  });
+
+  app.get("/api/users/:userId/role-assignments", async (req, res) => {
+    try {
+      const assignments = await storage.getUserRoleAssignments(req.params.userId);
+      res.json(assignments);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch user role assignments" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/role-assignments", async (req, res) => {
+    try {
+      const assignment = await storage.createRoleAssignment({
+        ...req.body,
+        tenantId: req.params.tenantId
+      });
+      
+      // UM-REQ-005: Every role grant emits audit event with actor, scope, reason, timestamp
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "role_assignment.granted",
+        entityType: "role_assignment",
+        entityId: assignment.id,
+        actorId: req.body.grantedBy,
+        afterSnapshot: assignment,
+        reason: req.body.reason || `Role ${req.body.role} granted to user`
+      });
+      
+      res.status(201).json(assignment);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create role assignment" });
+    }
+  });
+
+  app.post("/api/role-assignments/:assignmentId/revoke", async (req, res) => {
+    try {
+      const { revokedBy, reason } = req.body;
+      const beforeAssignment = await storage.getRoleAssignments(req.params.assignmentId);
+      const assignment = await storage.revokeRoleAssignment(req.params.assignmentId, revokedBy);
+      if (!assignment) return res.status(404).json({ error: "Role assignment not found" });
+      
+      await storage.createAuditEvent({
+        tenantId: assignment.tenantId,
+        eventType: "role_assignment.revoked",
+        entityType: "role_assignment",
+        entityId: assignment.id,
+        actorId: revokedBy,
+        afterSnapshot: assignment,
+        reason: reason || `Role ${assignment.role} revoked from user`
+      });
+      
+      res.json(assignment);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to revoke role assignment" });
+    }
+  });
+
+  // UM-REQ-006: Access review evidence export
+  app.get("/api/tenants/:tenantId/access-review-export", async (req, res) => {
+    try {
+      const [users, roleAssignments] = await Promise.all([
+        storage.getUsers(req.params.tenantId),
+        storage.getRoleAssignments(req.params.tenantId)
+      ]);
+      
+      // Build access review report
+      const report = {
+        generatedAt: new Date().toISOString(),
+        tenantId: req.params.tenantId,
+        summary: {
+          totalUsers: users.length,
+          activeUsers: users.filter(u => u.status === "active").length,
+          deactivatedUsers: users.filter(u => u.status === "deactivated").length,
+          privilegedRoles: roleAssignments.filter(r => 
+            ["company_admin", "finance_admin", "security_admin"].includes(r.role)
+          ).length
+        },
+        users: users.map(u => ({
+          id: u.id,
+          email: u.email,
+          name: u.name,
+          role: u.role,
+          scopeType: u.scopeType,
+          scopeId: u.scopeId,
+          status: u.status,
+          lastActivityAt: u.lastActivityAt,
+          deactivatedAt: u.deactivatedAt,
+          deactivationReason: u.deactivationReason
+        })),
+        roleAssignments: roleAssignments.map(r => ({
+          id: r.id,
+          userId: r.userId,
+          role: r.role,
+          scopeType: r.scopeType,
+          scopeId: r.scopeId,
+          grantedBy: r.grantedBy,
+          grantedAt: r.grantedAt,
+          expiresAt: r.expiresAt,
+          isActive: r.isActive
+        }))
+      };
+      
+      // Audit the export generation
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "access_review.exported",
+        entityType: "access_review",
+        entityId: req.params.tenantId,
+        afterSnapshot: { generatedAt: report.generatedAt, summary: report.summary },
+        reason: "Access review evidence exported"
+      });
+      
+      res.json(report);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to generate access review export" });
     }
   });
 
