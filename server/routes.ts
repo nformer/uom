@@ -638,6 +638,111 @@ export async function registerRoutes(
   });
 
   // ============================================================================
+  // PERMISSIONS (UM-REQ-007: Role-Permission Configuration)
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/permissions", async (req, res) => {
+    try {
+      const permissions = await storage.getPermissions(req.params.tenantId);
+      res.json(permissions);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch permissions" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/permissions", async (req, res) => {
+    try {
+      const permission = await storage.createPermission({ ...req.body, tenantId: req.params.tenantId });
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "permission.created",
+        entityType: "permission",
+        entityId: permission.id,
+        actorId: req.body.createdBy,
+        afterSnapshot: permission,
+        reason: `Permission ${permission.code} created`
+      });
+      res.json(permission);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create permission" });
+    }
+  });
+
+  app.put("/api/permissions/:permissionId", async (req, res) => {
+    try {
+      const permission = await storage.updatePermission(req.params.permissionId, req.body);
+      if (!permission) return res.status(404).json({ error: "Permission not found" });
+      await storage.createAuditEvent({
+        tenantId: permission.tenantId,
+        eventType: "permission.updated",
+        entityType: "permission",
+        entityId: permission.id,
+        afterSnapshot: permission,
+        reason: `Permission ${permission.code} updated`
+      });
+      res.json(permission);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update permission" });
+    }
+  });
+
+  app.delete("/api/permissions/:permissionId", async (req, res) => {
+    try {
+      await storage.deletePermission(req.params.permissionId);
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete permission" });
+    }
+  });
+
+  // Role-Permission Assignments
+  app.get("/api/tenants/:tenantId/role-permissions", async (req, res) => {
+    try {
+      const role = req.query.role as string | undefined;
+      const rolePermissions = await storage.getRolePermissions(req.params.tenantId, role);
+      res.json(rolePermissions);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch role permissions" });
+    }
+  });
+
+  app.get("/api/tenants/:tenantId/roles-with-permissions", async (req, res) => {
+    try {
+      const rolesWithPermissions = await storage.getRolesWithPermissions(req.params.tenantId);
+      res.json(rolesWithPermissions);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch roles with permissions" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/role-permissions", async (req, res) => {
+    try {
+      const rolePermission = await storage.createRolePermission({ ...req.body, tenantId: req.params.tenantId });
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "role_permission.granted",
+        entityType: "role_permission",
+        entityId: rolePermission.id,
+        actorId: req.body.grantedBy,
+        afterSnapshot: rolePermission,
+        reason: `Permission granted to role ${rolePermission.role}`
+      });
+      res.json(rolePermission);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create role permission" });
+    }
+  });
+
+  app.delete("/api/role-permissions/:rolePermissionId", async (req, res) => {
+    try {
+      await storage.deleteRolePermission(req.params.rolePermissionId);
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete role permission" });
+    }
+  });
+
+  // ============================================================================
   // CATEGORIES (Dimension Stewardship)
   // ============================================================================
 
