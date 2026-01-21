@@ -14,6 +14,23 @@ import {
   insertConsentEntrySchema,
   insertBookingSchema,
   leadStageEnum,
+  insertClassScheduleSchema,
+  insertSessionInstanceSchema,
+  insertAttendanceRecordSchema,
+  insertStaffAvailabilitySchema,
+  insertWaitlistEntrySchema,
+  insertPolicyPackSchema,
+  insertPolicyRuleSchema,
+  insertPolicyAttachmentSchema,
+  insertPolicyExceptionSchema,
+  sessionInstanceStatusEnum,
+  attendanceStatusEnum,
+  availabilityTypeEnum,
+  waitlistStatusEnum,
+  policyRuleTypeEnum,
+  policyOutcomeTypeEnum,
+  policyScopeTypeEnum,
+  exceptionStatusEnum,
 } from "@shared/schema";
 
 // Validation schemas derived from createInsertSchema (Epic B routes)
@@ -92,6 +109,110 @@ const bookingCancelSchema = z.object({
   cancelOutcomeReason: z.string().optional(),
   policySourceId: z.string().optional(),
   policySourceLabel: z.string().optional(),
+});
+
+// Epic D: Class Schedule validation schema (FRD-D-REQ-001)
+const classScheduleCreateSchema = z.object({
+  offeringVersionId: z.string().min(1, "Offering version is required"),
+  locationId: z.string().min(1, "Location is required"),
+  instructorId: z.string().optional(),
+  name: z.string().min(1, "Schedule name is required"),
+  description: z.string().optional(),
+  recurrenceType: z.string().default("weekly"),
+  daysOfWeek: z.array(z.number().int()).optional(),
+  startTime: z.string().min(1, "Start time is required"),
+  durationMinutes: z.number().int().min(1).default(60),
+  capacity: z.number().int().min(1).default(20),
+  roomResource: z.string().optional(),
+  startDate: z.string().min(1, "Start date is required"),
+  endDate: z.string().optional(),
+  isActive: z.boolean().default(true),
+});
+
+// Epic D: Session Instance validation schema
+const sessionInstanceCreateSchema = z.object({
+  scheduleId: z.string().min(1, "Schedule ID is required"),
+  locationId: z.string().min(1, "Location ID is required"),
+  offeringVersionId: z.string().min(1, "Offering version ID is required"),
+  scheduledAt: z.string().min(1, "Scheduled time is required"),
+  endAt: z.string().min(1, "End time is required"),
+  capacity: z.number().int().min(1),
+  status: z.enum(sessionInstanceStatusEnum).default("scheduled"),
+  instructorId: z.string().optional(),
+  notes: z.string().optional(),
+});
+
+// Epic D: Attendance Record validation schema (ED-REQ-004)
+const attendanceRecordCreateSchema = z.object({
+  sessionInstanceId: z.string().min(1, "Session instance ID is required"),
+  bookingId: z.string().min(1, "Booking ID is required"),
+  customerName: z.string().min(1, "Customer name is required"),
+  customerId: z.string().optional(),
+  customerEmail: z.string().email().optional(),
+  status: z.enum(attendanceStatusEnum).default("booked"),
+});
+
+// Epic D: Staff Availability validation schema (ED-REQ-007)
+const staffAvailabilityCreateSchema = z.object({
+  userId: z.string().min(1, "User ID is required"),
+  locationId: z.string().optional(),
+  availabilityType: z.enum(availabilityTypeEnum),
+  dayOfWeek: z.number().int().min(0).max(6).optional(),
+  startTime: z.string().optional(),
+  endTime: z.string().optional(),
+  specificDate: z.string().optional(),
+  notes: z.string().optional(),
+});
+
+// Epic D: Waitlist Entry validation schema (ED-REQ-005)
+const waitlistEntryCreateSchema = z.object({
+  sessionInstanceId: z.string().min(1, "Session instance ID is required"),
+  customerId: z.string().optional(),
+  customerEmail: z.string().email().optional(),
+  customerName: z.string().min(1, "Customer name is required"),
+  position: z.number().int().min(1),
+});
+
+// Epic D: Policy Pack validation schema (FRD-D-REQ-003)
+const policyPackCreateSchema = z.object({
+  name: z.string().min(1, "Policy pack name is required"),
+  description: z.string().optional(),
+  isActive: z.boolean().default(true),
+});
+
+// Epic D: Policy Rule validation schema
+const policyRuleCreateSchema = z.object({
+  policyPackId: z.string().min(1, "Policy pack ID is required"),
+  ruleType: z.enum(policyRuleTypeEnum),
+  name: z.string().min(1, "Rule name is required"),
+  description: z.string().optional(),
+  conditionHoursBeforeStart: z.number().int().optional(),
+  outcomeType: z.enum(policyOutcomeTypeEnum),
+  outcomeAmount: z.string().optional(),
+  outcomePercentage: z.string().optional(),
+  outcomeCredits: z.number().int().optional(),
+  messageTemplate: z.string().optional(),
+  priority: z.number().int().default(0),
+  isActive: z.boolean().default(true),
+});
+
+// Epic D: Policy Attachment validation schema
+const policyAttachmentCreateSchema = z.object({
+  policyPackId: z.string().min(1, "Policy pack ID is required"),
+  scopeType: z.enum(policyScopeTypeEnum),
+  scopeId: z.string().optional(),
+  priority: z.number().int().default(0),
+});
+
+// Epic D: Policy Exception validation schema (FRD-D-REQ-005)
+const policyExceptionCreateSchema = z.object({
+  bookingId: z.string().optional(),
+  policyOutcomeId: z.string().optional(),
+  exceptionType: z.string().min(1, "Exception type is required"),
+  reasonCode: z.string().min(1, "Reason code is required"),
+  reasonDescription: z.string().optional(),
+  requestedBy: z.string().min(1, "Requested by is required"),
+  status: z.enum(exceptionStatusEnum).default("pending"),
 });
 
 // Shared helper function for computing publish warnings (EA-REQ-009)
@@ -2297,6 +2418,483 @@ export async function registerRoutes(
     } catch (error) {
       console.error(error);
       res.status(500).json({ error: "Failed to seed data" });
+    }
+  });
+
+  // ============ EPIC D: CLASS SCHEDULES (FRD-D-REQ-001) ============
+  
+  // Get class schedules for a tenant
+  app.get("/api/tenants/:tenantId/class-schedules", async (req, res) => {
+    try {
+      const { tenantId } = req.params;
+      const { locationId } = req.query;
+      const schedules = await storage.getClassSchedules(tenantId, locationId as string | undefined);
+      res.json(schedules);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch class schedules" });
+    }
+  });
+
+  // Get a specific class schedule
+  app.get("/api/class-schedules/:id", async (req, res) => {
+    try {
+      const schedule = await storage.getClassSchedule(req.params.id);
+      if (!schedule) return res.status(404).json({ error: "Class schedule not found" });
+      res.json(schedule);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch class schedule" });
+    }
+  });
+
+  // Create a new class schedule
+  app.post("/api/tenants/:tenantId/class-schedules", async (req, res) => {
+    try {
+      const { tenantId } = req.params;
+      const parsed = classScheduleCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Validation failed", issues: parsed.error.issues });
+      }
+      const schedule = await storage.createClassSchedule({ 
+        ...parsed.data, 
+        tenantId,
+        startDate: new Date(parsed.data.startDate),
+        endDate: parsed.data.endDate ? new Date(parsed.data.endDate) : undefined,
+      });
+      res.status(201).json(schedule);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create class schedule" });
+    }
+  });
+
+  // Update a class schedule
+  app.put("/api/class-schedules/:id", async (req, res) => {
+    try {
+      const schedule = await storage.updateClassSchedule(req.params.id, req.body);
+      if (!schedule) return res.status(404).json({ error: "Class schedule not found" });
+      res.json(schedule);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to update class schedule" });
+    }
+  });
+
+  // ============ EPIC D: SESSION INSTANCES ============
+  
+  // Get session instances for a tenant
+  app.get("/api/tenants/:tenantId/session-instances", async (req, res) => {
+    try {
+      const { tenantId } = req.params;
+      const { scheduleId, startDate, endDate } = req.query;
+      const instances = await storage.getSessionInstances(
+        tenantId,
+        scheduleId as string | undefined,
+        startDate ? new Date(startDate as string) : undefined,
+        endDate ? new Date(endDate as string) : undefined
+      );
+      res.json(instances);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch session instances" });
+    }
+  });
+
+  // Get a specific session instance
+  app.get("/api/session-instances/:id", async (req, res) => {
+    try {
+      const instance = await storage.getSessionInstance(req.params.id);
+      if (!instance) return res.status(404).json({ error: "Session instance not found" });
+      res.json(instance);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch session instance" });
+    }
+  });
+
+  // Create a session instance
+  app.post("/api/tenants/:tenantId/session-instances", async (req, res) => {
+    try {
+      const { tenantId } = req.params;
+      const parsed = sessionInstanceCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Validation failed", issues: parsed.error.issues });
+      }
+      const instance = await storage.createSessionInstance({ 
+        ...parsed.data, 
+        tenantId, 
+        scheduledAt: new Date(parsed.data.scheduledAt),
+        endAt: new Date(parsed.data.endAt),
+      });
+      res.status(201).json(instance);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create session instance" });
+    }
+  });
+
+  // Update a session instance
+  app.put("/api/session-instances/:id", async (req, res) => {
+    try {
+      const instance = await storage.updateSessionInstance(req.params.id, req.body);
+      if (!instance) return res.status(404).json({ error: "Session instance not found" });
+      res.json(instance);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to update session instance" });
+    }
+  });
+
+  // ============ EPIC D: ATTENDANCE RECORDS (ED-REQ-004) ============
+  
+  // Get attendance records for a session
+  app.get("/api/session-instances/:sessionInstanceId/attendance", async (req, res) => {
+    try {
+      const records = await storage.getAttendanceRecords(req.params.sessionInstanceId);
+      res.json(records);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch attendance records" });
+    }
+  });
+
+  // Create attendance record
+  app.post("/api/tenants/:tenantId/session-instances/:sessionInstanceId/attendance", async (req, res) => {
+    try {
+      const { tenantId, sessionInstanceId } = req.params;
+      const parsed = attendanceRecordCreateSchema.safeParse({ ...req.body, sessionInstanceId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Validation failed", issues: parsed.error.issues });
+      }
+      const record = await storage.createAttendanceRecord({ ...parsed.data, tenantId });
+      res.status(201).json(record);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create attendance record" });
+    }
+  });
+
+  // Update attendance record (check-in, mark no-show)
+  app.put("/api/attendance-records/:id", async (req, res) => {
+    try {
+      const record = await storage.updateAttendanceRecord(req.params.id, req.body);
+      if (!record) return res.status(404).json({ error: "Attendance record not found" });
+      res.json(record);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to update attendance record" });
+    }
+  });
+
+  // ============ EPIC D: STAFF AVAILABILITY (ED-REQ-007) ============
+  
+  // Get staff availability for a tenant
+  app.get("/api/tenants/:tenantId/staff-availability", async (req, res) => {
+    try {
+      const { tenantId } = req.params;
+      const { userId } = req.query;
+      const availability = await storage.getStaffAvailability(tenantId, userId as string | undefined);
+      res.json(availability);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch staff availability" });
+    }
+  });
+
+  // Create staff availability
+  app.post("/api/tenants/:tenantId/staff-availability", async (req, res) => {
+    try {
+      const { tenantId } = req.params;
+      const parsed = staffAvailabilityCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Validation failed", issues: parsed.error.issues });
+      }
+      const availability = await storage.createStaffAvailability({ 
+        ...parsed.data, 
+        tenantId,
+        specificDate: parsed.data.specificDate ? new Date(parsed.data.specificDate) : undefined,
+      });
+      res.status(201).json(availability);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create staff availability" });
+    }
+  });
+
+  // Update staff availability
+  app.put("/api/staff-availability/:id", async (req, res) => {
+    try {
+      const availability = await storage.updateStaffAvailability(req.params.id, req.body);
+      if (!availability) return res.status(404).json({ error: "Staff availability not found" });
+      res.json(availability);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to update staff availability" });
+    }
+  });
+
+  // Delete staff availability
+  app.delete("/api/staff-availability/:id", async (req, res) => {
+    try {
+      await storage.deleteStaffAvailability(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to delete staff availability" });
+    }
+  });
+
+  // ============ EPIC D: WAITLIST ENTRIES (ED-REQ-005) ============
+  
+  // Get waitlist for a session
+  app.get("/api/session-instances/:sessionInstanceId/waitlist", async (req, res) => {
+    try {
+      const entries = await storage.getWaitlistEntries(req.params.sessionInstanceId);
+      res.json(entries);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch waitlist entries" });
+    }
+  });
+
+  // Add to waitlist
+  app.post("/api/tenants/:tenantId/session-instances/:sessionInstanceId/waitlist", async (req, res) => {
+    try {
+      const { tenantId, sessionInstanceId } = req.params;
+      const parsed = waitlistEntryCreateSchema.safeParse({ ...req.body, sessionInstanceId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Validation failed", issues: parsed.error.issues });
+      }
+      const entry = await storage.createWaitlistEntry({ ...parsed.data, tenantId });
+      res.status(201).json(entry);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to add to waitlist" });
+    }
+  });
+
+  // Update waitlist entry
+  app.put("/api/waitlist-entries/:id", async (req, res) => {
+    try {
+      const entry = await storage.updateWaitlistEntry(req.params.id, req.body);
+      if (!entry) return res.status(404).json({ error: "Waitlist entry not found" });
+      res.json(entry);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to update waitlist entry" });
+    }
+  });
+
+  // ============ EPIC D: POLICY PACKS (FRD-D-REQ-003) ============
+  
+  // Get policy packs for a tenant
+  app.get("/api/tenants/:tenantId/policy-packs", async (req, res) => {
+    try {
+      const packs = await storage.getPolicyPacks(req.params.tenantId);
+      res.json(packs);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch policy packs" });
+    }
+  });
+
+  // Get a specific policy pack
+  app.get("/api/policy-packs/:id", async (req, res) => {
+    try {
+      const pack = await storage.getPolicyPack(req.params.id);
+      if (!pack) return res.status(404).json({ error: "Policy pack not found" });
+      res.json(pack);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch policy pack" });
+    }
+  });
+
+  // Create a policy pack
+  app.post("/api/tenants/:tenantId/policy-packs", async (req, res) => {
+    try {
+      const { tenantId } = req.params;
+      const parsed = policyPackCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Validation failed", issues: parsed.error.issues });
+      }
+      const pack = await storage.createPolicyPack({ ...parsed.data, tenantId });
+      res.status(201).json(pack);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create policy pack" });
+    }
+  });
+
+  // Update a policy pack
+  app.put("/api/policy-packs/:id", async (req, res) => {
+    try {
+      const pack = await storage.updatePolicyPack(req.params.id, req.body);
+      if (!pack) return res.status(404).json({ error: "Policy pack not found" });
+      res.json(pack);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to update policy pack" });
+    }
+  });
+
+  // ============ EPIC D: POLICY RULES ============
+  
+  // Get rules for a policy pack
+  app.get("/api/policy-packs/:policyPackId/rules", async (req, res) => {
+    try {
+      const rules = await storage.getPolicyRules(req.params.policyPackId);
+      res.json(rules);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch policy rules" });
+    }
+  });
+
+  // Create a policy rule
+  app.post("/api/policy-packs/:policyPackId/rules", async (req, res) => {
+    try {
+      const parsed = policyRuleCreateSchema.safeParse({ ...req.body, policyPackId: req.params.policyPackId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Validation failed", issues: parsed.error.issues });
+      }
+      const rule = await storage.createPolicyRule(parsed.data);
+      res.status(201).json(rule);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create policy rule" });
+    }
+  });
+
+  // Update a policy rule
+  app.put("/api/policy-rules/:id", async (req, res) => {
+    try {
+      const rule = await storage.updatePolicyRule(req.params.id, req.body);
+      if (!rule) return res.status(404).json({ error: "Policy rule not found" });
+      res.json(rule);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to update policy rule" });
+    }
+  });
+
+  // Delete a policy rule
+  app.delete("/api/policy-rules/:id", async (req, res) => {
+    try {
+      await storage.deletePolicyRule(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to delete policy rule" });
+    }
+  });
+
+  // ============ EPIC D: POLICY ATTACHMENTS ============
+  
+  // Get policy attachments for a tenant
+  app.get("/api/tenants/:tenantId/policy-attachments", async (req, res) => {
+    try {
+      const { scopeType, scopeId } = req.query;
+      const attachments = await storage.getPolicyAttachments(req.params.tenantId, scopeType as string | undefined, scopeId as string | undefined);
+      res.json(attachments);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch policy attachments" });
+    }
+  });
+
+  // Create a policy attachment
+  app.post("/api/tenants/:tenantId/policy-attachments", async (req, res) => {
+    try {
+      const { tenantId } = req.params;
+      const parsed = policyAttachmentCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Validation failed", issues: parsed.error.issues });
+      }
+      const attachment = await storage.createPolicyAttachment({ ...parsed.data, tenantId });
+      res.status(201).json(attachment);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create policy attachment" });
+    }
+  });
+
+  // Delete a policy attachment
+  app.delete("/api/policy-attachments/:id", async (req, res) => {
+    try {
+      await storage.deletePolicyAttachment(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to delete policy attachment" });
+    }
+  });
+
+  // ============ EPIC D: POLICY OUTCOMES (FRD-D-REQ-004) ============
+  
+  // Get policy outcomes for a tenant
+  app.get("/api/tenants/:tenantId/policy-outcomes", async (req, res) => {
+    try {
+      const { bookingId } = req.query;
+      const outcomes = await storage.getPolicyOutcomes(req.params.tenantId, bookingId as string | undefined);
+      res.json(outcomes);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch policy outcomes" });
+    }
+  });
+
+  // ============ EPIC D: POLICY EXCEPTIONS (FRD-D-REQ-005) ============
+  
+  // Get policy exceptions for a tenant
+  app.get("/api/tenants/:tenantId/policy-exceptions", async (req, res) => {
+    try {
+      const exceptions = await storage.getPolicyExceptions(req.params.tenantId);
+      res.json(exceptions);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch policy exceptions" });
+    }
+  });
+
+  // Get a specific policy exception
+  app.get("/api/policy-exceptions/:id", async (req, res) => {
+    try {
+      const exception = await storage.getPolicyException(req.params.id);
+      if (!exception) return res.status(404).json({ error: "Policy exception not found" });
+      res.json(exception);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to fetch policy exception" });
+    }
+  });
+
+  // Create a policy exception request
+  app.post("/api/tenants/:tenantId/policy-exceptions", async (req, res) => {
+    try {
+      const { tenantId } = req.params;
+      const parsed = policyExceptionCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Validation failed", issues: parsed.error.issues });
+      }
+      const exception = await storage.createPolicyException({ ...parsed.data, tenantId });
+      res.status(201).json(exception);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create policy exception" });
+    }
+  });
+
+  // Approve/deny a policy exception
+  app.put("/api/policy-exceptions/:id", async (req, res) => {
+    try {
+      const exception = await storage.updatePolicyException(req.params.id, req.body);
+      if (!exception) return res.status(404).json({ error: "Policy exception not found" });
+      res.json(exception);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to update policy exception" });
     }
   });
 
