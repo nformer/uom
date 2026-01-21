@@ -1,16 +1,1025 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { z } from "zod";
+import { publishValidationSchema } from "@shared/schema";
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+  // ============================================================================
+  // TENANTS
+  // ============================================================================
+  
+  app.get("/api/tenants", async (req, res) => {
+    try {
+      const tenants = await storage.getTenants();
+      res.json(tenants);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch tenants" });
+    }
+  });
+
+  app.get("/api/tenants/:id", async (req, res) => {
+    try {
+      const tenant = await storage.getTenant(req.params.id);
+      if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+      res.json(tenant);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch tenant" });
+    }
+  });
+
+  // ============================================================================
+  // BUSINESS ENTITIES
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/business-entities", async (req, res) => {
+    try {
+      const entities = await storage.getBusinessEntities(req.params.tenantId);
+      res.json(entities);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch business entities" });
+    }
+  });
+
+  // ============================================================================
+  // LOCATIONS
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/locations", async (req, res) => {
+    try {
+      const locations = await storage.getLocations(req.params.tenantId);
+      res.json(locations);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch locations" });
+    }
+  });
+
+  // ============================================================================
+  // USERS
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/users", async (req, res) => {
+    try {
+      const users = await storage.getUsers(req.params.tenantId);
+      res.json(users);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch users" });
+    }
+  });
+
+  // ============================================================================
+  // CATEGORIES (Dimension Stewardship)
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/categories", async (req, res) => {
+    try {
+      const categories = await storage.getCategories(req.params.tenantId);
+      res.json(categories);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch categories" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/categories", async (req, res) => {
+    try {
+      const category = await storage.createCategory({ ...req.body, tenantId: req.params.tenantId });
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "category.created",
+        entityType: "category",
+        entityId: category.id,
+        afterSnapshot: category,
+        reason: "Category created",
+      });
+      res.json(category);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create category" });
+    }
+  });
+
+  app.patch("/api/categories/:id", async (req, res) => {
+    try {
+      const category = await storage.updateCategory(req.params.id, req.body);
+      if (!category) return res.status(404).json({ error: "Category not found" });
+      res.json(category);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update category" });
+    }
+  });
+
+  // ============================================================================
+  // TAX CATEGORIES
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/tax-categories", async (req, res) => {
+    try {
+      const taxCategories = await storage.getTaxCategories(req.params.tenantId);
+      res.json(taxCategories);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch tax categories" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/tax-categories", async (req, res) => {
+    try {
+      const taxCategory = await storage.createTaxCategory({ ...req.body, tenantId: req.params.tenantId });
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "tax_category.created",
+        entityType: "tax_category",
+        entityId: taxCategory.id,
+        afterSnapshot: taxCategory,
+        reason: "Tax category created",
+      });
+      res.json(taxCategory);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create tax category" });
+    }
+  });
+
+  app.patch("/api/tax-categories/:id", async (req, res) => {
+    try {
+      const taxCategory = await storage.updateTaxCategory(req.params.id, req.body);
+      if (!taxCategory) return res.status(404).json({ error: "Tax category not found" });
+      res.json(taxCategory);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update tax category" });
+    }
+  });
+
+  // ============================================================================
+  // REVENUE CATEGORIES
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/revenue-categories", async (req, res) => {
+    try {
+      const revenueCategories = await storage.getRevenueCategories(req.params.tenantId);
+      res.json(revenueCategories);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch revenue categories" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/revenue-categories", async (req, res) => {
+    try {
+      const revenueCategory = await storage.createRevenueCategory({ ...req.body, tenantId: req.params.tenantId });
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "revenue_category.created",
+        entityType: "revenue_category",
+        entityId: revenueCategory.id,
+        afterSnapshot: revenueCategory,
+        reason: "Revenue category created",
+      });
+      res.json(revenueCategory);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create revenue category" });
+    }
+  });
+
+  app.patch("/api/revenue-categories/:id", async (req, res) => {
+    try {
+      const revenueCategory = await storage.updateRevenueCategory(req.params.id, req.body);
+      if (!revenueCategory) return res.status(404).json({ error: "Revenue category not found" });
+      res.json(revenueCategory);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update revenue category" });
+    }
+  });
+
+  // ============================================================================
+  // OFFERINGS (Unified Offering Model)
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/offerings", async (req, res) => {
+    try {
+      const offerings = await storage.getOfferings(req.params.tenantId);
+      res.json(offerings);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch offerings" });
+    }
+  });
+
+  app.get("/api/offerings/:id", async (req, res) => {
+    try {
+      const offering = await storage.getOffering(req.params.id);
+      if (!offering) return res.status(404).json({ error: "Offering not found" });
+      res.json(offering);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch offering" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/offerings", async (req, res) => {
+    try {
+      const offering = await storage.createOffering({
+        ...req.body,
+        tenantId: req.params.tenantId,
+        status: "draft",
+      });
+      
+      // Create initial draft version
+      const version = await storage.createOfferingVersion({
+        offeringId: offering.id,
+        versionNumber: 1,
+        name: offering.name,
+        description: offering.description || "",
+        type: offering.type,
+        price: req.body.price || "0",
+        channelsEnabled: ["web", "pos", "admin"],
+        locationIds: [],
+      });
+
+      await storage.updateOffering(offering.id, { currentVersionId: version.id });
+
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "offering.created",
+        entityType: "offering",
+        entityId: offering.id,
+        afterSnapshot: offering,
+        reason: "Offering created",
+      });
+
+      res.json({ ...offering, currentVersionId: version.id });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create offering" });
+    }
+  });
+
+  app.patch("/api/offerings/:id", async (req, res) => {
+    try {
+      const before = await storage.getOffering(req.params.id);
+      const offering = await storage.updateOffering(req.params.id, req.body);
+      if (!offering) return res.status(404).json({ error: "Offering not found" });
+      
+      await storage.createAuditEvent({
+        tenantId: offering.tenantId,
+        eventType: "offering.updated",
+        entityType: "offering",
+        entityId: offering.id,
+        beforeSnapshot: before,
+        afterSnapshot: offering,
+        reason: "Offering updated",
+      });
+
+      res.json(offering);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update offering" });
+    }
+  });
+
+  // ============================================================================
+  // OFFERING VERSIONS
+  // ============================================================================
+
+  app.get("/api/offerings/:offeringId/versions", async (req, res) => {
+    try {
+      const versions = await storage.getOfferingVersions(req.params.offeringId);
+      res.json(versions);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch offering versions" });
+    }
+  });
+
+  app.get("/api/offering-versions/:id", async (req, res) => {
+    try {
+      const version = await storage.getOfferingVersion(req.params.id);
+      if (!version) return res.status(404).json({ error: "Offering version not found" });
+      res.json(version);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch offering version" });
+    }
+  });
+
+  app.patch("/api/offering-versions/:id", async (req, res) => {
+    try {
+      const existingVersion = await storage.getOfferingVersion(req.params.id);
+      if (!existingVersion) return res.status(404).json({ error: "Version not found" });
+      
+      // Check immutability - published versions cannot be edited
+      if (existingVersion.isImmutable) {
+        return res.status(400).json({ error: "Cannot edit an immutable (published) version. Create a new draft instead." });
+      }
+
+      const version = await storage.updateOfferingVersion(req.params.id, req.body);
+      res.json(version);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update offering version" });
+    }
+  });
+
+  // Validate offering for publish (BR-0004: Publish governance)
+  app.post("/api/offering-versions/:id/validate", async (req, res) => {
+    try {
+      const version = await storage.getOfferingVersion(req.params.id);
+      if (!version) return res.status(404).json({ error: "Version not found" });
+
+      const validationData = {
+        categoryId: version.categoryId || "",
+        taxCategoryId: version.taxCategoryId || "",
+        revenueCategoryId: version.revenueCategoryId || "",
+        locationIds: version.locationIds || [],
+        channelsEnabled: version.channelsEnabled || [],
+        price: version.price || "0",
+      };
+
+      const result = publishValidationSchema.safeParse(validationData);
+      
+      if (!result.success) {
+        const errors = result.error.errors.map(e => ({
+          field: e.path.join("."),
+          message: e.message,
+        }));
+        return res.json({ valid: false, errors, blockers: errors });
+      }
+
+      res.json({ valid: true, errors: [], blockers: [] });
+    } catch (error) {
+      res.status(500).json({ error: "Validation failed" });
+    }
+  });
+
+  // Publish offering (creates immutable version)
+  app.post("/api/offering-versions/:id/publish", async (req, res) => {
+    try {
+      const version = await storage.getOfferingVersion(req.params.id);
+      if (!version) return res.status(404).json({ error: "Version not found" });
+
+      // Validate before publish
+      const validationData = {
+        categoryId: version.categoryId || "",
+        taxCategoryId: version.taxCategoryId || "",
+        revenueCategoryId: version.revenueCategoryId || "",
+        locationIds: version.locationIds || [],
+        channelsEnabled: version.channelsEnabled || [],
+        price: version.price || "0",
+      };
+
+      const result = publishValidationSchema.safeParse(validationData);
+      if (!result.success) {
+        return res.status(400).json({ 
+          error: "Validation failed - cannot publish",
+          blockers: result.error.errors.map(e => ({ field: e.path.join("."), message: e.message }))
+        });
+      }
+
+      // Mark version as immutable and published
+      const updatedVersion = await storage.updateOfferingVersion(req.params.id, {
+        isImmutable: true,
+        publishedAt: new Date(),
+        publishedBy: req.body.actorId || "system",
+        publishReason: req.body.reason || "Published",
+      });
+
+      // Update offering status
+      const offering = await storage.getOffering(version.offeringId);
+      if (offering) {
+        await storage.updateOffering(offering.id, { 
+          status: "published",
+          currentVersionId: version.id 
+        });
+
+        await storage.createAuditEvent({
+          tenantId: offering.tenantId,
+          eventType: "offering.version_published",
+          entityType: "offering_version",
+          entityId: version.id,
+          afterSnapshot: updatedVersion,
+          reason: req.body.reason || "Published",
+          actorId: req.body.actorId,
+        });
+      }
+
+      res.json(updatedVersion);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to publish offering" });
+    }
+  });
+
+  // Create new draft from published version
+  app.post("/api/offerings/:id/new-draft", async (req, res) => {
+    try {
+      const offering = await storage.getOffering(req.params.id);
+      if (!offering) return res.status(404).json({ error: "Offering not found" });
+
+      const versions = await storage.getOfferingVersions(req.params.id);
+      const latestVersion = versions[0];
+      const newVersionNumber = latestVersion ? latestVersion.versionNumber + 1 : 1;
+
+      const newVersion = await storage.createOfferingVersion({
+        offeringId: offering.id,
+        versionNumber: newVersionNumber,
+        name: latestVersion?.name || offering.name,
+        description: latestVersion?.description || offering.description || "",
+        type: latestVersion?.type || offering.type,
+        price: latestVersion?.price || "0",
+        categoryId: latestVersion?.categoryId,
+        taxCategoryId: latestVersion?.taxCategoryId,
+        revenueCategoryId: latestVersion?.revenueCategoryId,
+        channelsEnabled: latestVersion?.channelsEnabled || ["web", "pos", "admin"],
+        locationIds: latestVersion?.locationIds || [],
+        moduleConfig: latestVersion?.moduleConfig || {},
+      });
+
+      await storage.updateOffering(offering.id, { 
+        status: "draft",
+        currentVersionId: newVersion.id 
+      });
+
+      await storage.createAuditEvent({
+        tenantId: offering.tenantId,
+        eventType: "offering.draft_created",
+        entityType: "offering_version",
+        entityId: newVersion.id,
+        afterSnapshot: newVersion,
+        reason: "New draft version created",
+      });
+
+      res.json(newVersion);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create new draft" });
+    }
+  });
+
+  // Get published offerings for catalog (channel/location gated)
+  app.get("/api/tenants/:tenantId/catalog", async (req, res) => {
+    try {
+      const { channel, locationId } = req.query;
+      const versions = await storage.getPublishedOfferingVersions(req.params.tenantId);
+      
+      // Filter by channel and location
+      const filtered = versions.filter(v => {
+        const channelMatch = !channel || v.channelsEnabled.includes(channel as string);
+        const locationMatch = !locationId || v.locationIds.includes(locationId as string);
+        return channelMatch && locationMatch;
+      });
+
+      res.json(filtered);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch catalog" });
+    }
+  });
+
+  // ============================================================================
+  // AUDIT EVENTS
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/audit-events", async (req, res) => {
+    try {
+      const limit = parseInt(req.query.limit as string) || 100;
+      const events = await storage.getAuditEvents(req.params.tenantId, limit);
+      res.json(events);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch audit events" });
+    }
+  });
+
+  // ============================================================================
+  // UCE: CHARGES (Quote/Commit/Adjust/Refund)
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/charges", async (req, res) => {
+    try {
+      const charges = await storage.getCharges(req.params.tenantId);
+      res.json(charges);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch charges" });
+    }
+  });
+
+  app.get("/api/charges/:id", async (req, res) => {
+    try {
+      const charge = await storage.getCharge(req.params.id);
+      if (!charge) return res.status(404).json({ error: "Charge not found" });
+      
+      const lineItems = await storage.getChargeLineItems(charge.id);
+      const adjustments = await storage.getAdjustments(charge.id);
+      const refunds = await storage.getRefunds(charge.id);
+      
+      res.json({ ...charge, lineItems, adjustments, refunds });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch charge" });
+    }
+  });
+
+  // Quote - create a quoted charge (deterministic line items)
+  app.post("/api/tenants/:tenantId/charges/quote", async (req, res) => {
+    try {
+      const { items, businessEntityId, locationId, customerId, customerName, customerEmail, channel } = req.body;
+      
+      // Calculate totals
+      let subtotal = 0;
+      let taxTotal = 0;
+      const lineItemsData = [];
+
+      for (const item of items) {
+        const version = await storage.getOfferingVersion(item.offeringVersionId);
+        if (!version) {
+          return res.status(400).json({ error: `Offering version ${item.offeringVersionId} not found` });
+        }
+
+        const quantity = item.quantity || 1;
+        const unitPrice = parseFloat(version.price);
+        const itemSubtotal = unitPrice * quantity;
+        
+        // Get tax rate from tax category
+        let taxRate = 0;
+        if (version.taxCategoryId) {
+          const taxCategories = await storage.getTaxCategories(req.params.tenantId);
+          const taxCat = taxCategories.find(t => t.id === version.taxCategoryId);
+          if (taxCat) taxRate = parseFloat(taxCat.rate);
+        }
+
+        const taxAmount = itemSubtotal * taxRate;
+        const itemTotal = itemSubtotal + taxAmount;
+
+        subtotal += itemSubtotal;
+        taxTotal += taxAmount;
+
+        lineItemsData.push({
+          offeringVersionId: version.id,
+          offeringName: version.name,
+          quantity,
+          unitPrice: unitPrice.toFixed(2),
+          subtotal: itemSubtotal.toFixed(2),
+          taxRate: taxRate.toFixed(4),
+          taxAmount: taxAmount.toFixed(2),
+          total: itemTotal.toFixed(2),
+          categoryId: version.categoryId,
+          taxCategoryId: version.taxCategoryId,
+          revenueCategoryId: version.revenueCategoryId,
+        });
+      }
+
+      const total = subtotal + taxTotal;
+
+      // Create quoted charge
+      const charge = await storage.createCharge({
+        tenantId: req.params.tenantId,
+        businessEntityId,
+        locationId,
+        customerId,
+        customerName,
+        customerEmail,
+        channel: channel || "pos",
+        status: "quoted",
+        subtotal: subtotal.toFixed(2),
+        taxTotal: taxTotal.toFixed(2),
+        total: total.toFixed(2),
+      });
+
+      // Create line items
+      const lineItems = [];
+      for (const itemData of lineItemsData) {
+        const lineItem = await storage.createChargeLineItem({
+          chargeId: charge.id,
+          ...itemData,
+        });
+        lineItems.push(lineItem);
+      }
+
+      res.json({ ...charge, lineItems });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to create quote" });
+    }
+  });
+
+  // Commit - finalize charge with idempotency
+  app.post("/api/charges/:id/commit", async (req, res) => {
+    try {
+      const { idempotencyKey, paymentMethod, isPayLater, isComp, compReason } = req.body;
+
+      // Check idempotency
+      if (idempotencyKey) {
+        const existing = await storage.getChargeByIdempotencyKey(idempotencyKey);
+        if (existing) {
+          const lineItems = await storage.getChargeLineItems(existing.id);
+          return res.json({ ...existing, lineItems, duplicate: true });
+        }
+      }
+
+      const charge = await storage.getCharge(req.params.id);
+      if (!charge) return res.status(404).json({ error: "Charge not found" });
+      if (charge.status !== "quoted") {
+        return res.status(400).json({ error: "Can only commit a quoted charge" });
+      }
+
+      const updatedCharge = await storage.updateCharge(req.params.id, {
+        status: isComp ? "paid" : (isPayLater ? "unpaid" : "committed"),
+        idempotencyKey,
+        paymentMethod,
+        isPayLater: isPayLater || false,
+        isComp: isComp || false,
+        compReason,
+        paidAmount: isComp ? charge.total : (isPayLater ? "0" : charge.total),
+        committedAt: new Date(),
+      });
+
+      await storage.createAuditEvent({
+        tenantId: charge.tenantId,
+        eventType: "charge.committed",
+        entityType: "charge",
+        entityId: charge.id,
+        afterSnapshot: updatedCharge,
+        reason: isComp ? `Comp: ${compReason}` : (isPayLater ? "Pay later" : "Committed"),
+      });
+
+      const lineItems = await storage.getChargeLineItems(charge.id);
+      res.json({ ...updatedCharge, lineItems });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to commit charge" });
+    }
+  });
+
+  // Apply adjustment
+  app.post("/api/charges/:id/adjust", async (req, res) => {
+    try {
+      const charge = await storage.getCharge(req.params.id);
+      if (!charge) return res.status(404).json({ error: "Charge not found" });
+
+      const { type, amount, reason, lineItemId, actorId, actorEmail } = req.body;
+
+      if (!reason) {
+        return res.status(400).json({ error: "Reason is required for adjustments" });
+      }
+
+      const adjustment = await storage.createAdjustment({
+        chargeId: charge.id,
+        type,
+        amount,
+        reason,
+        lineItemId,
+        actorId,
+        actorEmail,
+      });
+
+      await storage.createAuditEvent({
+        tenantId: charge.tenantId,
+        eventType: "adjustment.applied",
+        entityType: "adjustment",
+        entityId: adjustment.id,
+        afterSnapshot: adjustment,
+        reason,
+        actorId,
+        actorEmail,
+      });
+
+      res.json(adjustment);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to apply adjustment" });
+    }
+  });
+
+  // Issue refund
+  app.post("/api/charges/:id/refund", async (req, res) => {
+    try {
+      const charge = await storage.getCharge(req.params.id);
+      if (!charge) return res.status(404).json({ error: "Charge not found" });
+
+      const { amount, reason, lineItemId, actorId, actorEmail } = req.body;
+
+      if (!reason) {
+        return res.status(400).json({ error: "Reason is required for refunds" });
+      }
+
+      // Prevent over-refund
+      const existingRefunds = await storage.getRefunds(charge.id);
+      const totalRefunded = existingRefunds.reduce((sum, r) => sum + parseFloat(r.amount), 0);
+      const newTotal = totalRefunded + parseFloat(amount);
+      
+      if (newTotal > parseFloat(charge.total)) {
+        return res.status(400).json({ error: "Refund amount exceeds charge total" });
+      }
+
+      const refund = await storage.createRefund({
+        chargeId: charge.id,
+        amount,
+        reason,
+        lineItemId,
+        actorId,
+        actorEmail,
+      });
+
+      // Update charge status if fully refunded
+      if (newTotal >= parseFloat(charge.total)) {
+        await storage.updateCharge(charge.id, { status: "refunded" });
+      }
+
+      await storage.createAuditEvent({
+        tenantId: charge.tenantId,
+        eventType: "refund.issued",
+        entityType: "refund",
+        entityId: refund.id,
+        afterSnapshot: refund,
+        reason,
+        actorId,
+        actorEmail,
+      });
+
+      res.json(refund);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to issue refund" });
+    }
+  });
+
+  // ============================================================================
+  // BOOKINGS
+  // ============================================================================
+
+  app.get("/api/tenants/:tenantId/bookings", async (req, res) => {
+    try {
+      const bookings = await storage.getBookings(req.params.tenantId);
+      res.json(bookings);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch bookings" });
+    }
+  });
+
+  app.post("/api/tenants/:tenantId/bookings", async (req, res) => {
+    try {
+      const booking = await storage.createBooking({
+        ...req.body,
+        tenantId: req.params.tenantId,
+      });
+
+      await storage.createAuditEvent({
+        tenantId: req.params.tenantId,
+        eventType: "booking.created",
+        entityType: "booking",
+        entityId: booking.id,
+        afterSnapshot: booking,
+        reason: "Booking created",
+      });
+
+      res.json(booking);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create booking" });
+    }
+  });
+
+  // ============================================================================
+  // SEED DATA
+  // ============================================================================
+
+  app.post("/api/seed", async (req, res) => {
+    try {
+      // Check if already seeded
+      const existingTenants = await storage.getTenants();
+      if (existingTenants.length > 0) {
+        return res.json({ message: "Data already seeded", tenants: existingTenants });
+      }
+
+      // Create two tenants
+      const tenant1 = await storage.createTenant({ name: "FitLife Fitness", slug: "fitlife" });
+      const tenant2 = await storage.createTenant({ name: "PowerGym Chain", slug: "powergym" });
+
+      // Create business entities
+      const entity1 = await storage.createBusinessEntity({ 
+        tenantId: tenant1.id, 
+        name: "FitLife East Region",
+        legalName: "FitLife East LLC",
+        taxId: "12-3456789"
+      });
+      const entity2 = await storage.createBusinessEntity({ 
+        tenantId: tenant2.id, 
+        name: "PowerGym Metro",
+        legalName: "PowerGym Metro Inc",
+        taxId: "98-7654321"
+      });
+
+      // Create locations
+      const loc1 = await storage.createLocation({
+        tenantId: tenant1.id,
+        businessEntityId: entity1.id,
+        name: "Downtown Studio",
+        timezone: "America/New_York",
+        address: "123 Main St, New York, NY 10001",
+      });
+      const loc2 = await storage.createLocation({
+        tenantId: tenant1.id,
+        businessEntityId: entity1.id,
+        name: "Uptown Gym",
+        timezone: "America/New_York",
+        address: "456 Park Ave, New York, NY 10022",
+      });
+      const loc3 = await storage.createLocation({
+        tenantId: tenant2.id,
+        businessEntityId: entity2.id,
+        name: "Central Branch",
+        timezone: "America/Chicago",
+        address: "789 Michigan Ave, Chicago, IL 60601",
+      });
+
+      // Create users
+      await storage.createUser({
+        tenantId: tenant1.id,
+        email: "admin@fitlife.com",
+        name: "Alex Admin",
+        role: "company_admin",
+        scopeType: "company",
+        scopeId: tenant1.id,
+      });
+      await storage.createUser({
+        tenantId: tenant1.id,
+        email: "manager@fitlife.com",
+        name: "Morgan Manager",
+        role: "location_manager",
+        scopeType: "location",
+        scopeId: loc1.id,
+      });
+      await storage.createUser({
+        tenantId: tenant2.id,
+        email: "admin@powergym.com",
+        name: "Pat PowerAdmin",
+        role: "company_admin",
+        scopeType: "company",
+        scopeId: tenant2.id,
+      });
+
+      // Create categories
+      const cat1 = await storage.createCategory({ tenantId: tenant1.id, name: "Group Fitness", description: "Group classes and activities" });
+      const cat2 = await storage.createCategory({ tenantId: tenant1.id, name: "Personal Training", description: "One-on-one training sessions" });
+      const cat3 = await storage.createCategory({ tenantId: tenant1.id, name: "Memberships", description: "Recurring memberships" });
+      const cat4 = await storage.createCategory({ tenantId: tenant1.id, name: "Retail", description: "Products and merchandise" });
+
+      // Create tax categories
+      const tax1 = await storage.createTaxCategory({ tenantId: tenant1.id, name: "Standard Rate", rate: "0.0875", description: "Standard sales tax" });
+      const tax2 = await storage.createTaxCategory({ tenantId: tenant1.id, name: "Services Tax", rate: "0.0625", description: "Services tax rate" });
+      const tax3 = await storage.createTaxCategory({ tenantId: tenant1.id, name: "Tax Exempt", rate: "0", description: "No tax applicable" });
+
+      // Create revenue categories
+      const rev1 = await storage.createRevenueCategory({ tenantId: tenant1.id, name: "Class Revenue", glCode: "4100", description: "Revenue from classes" });
+      const rev2 = await storage.createRevenueCategory({ tenantId: tenant1.id, name: "Membership Revenue", glCode: "4200", description: "Recurring membership revenue" });
+      const rev3 = await storage.createRevenueCategory({ tenantId: tenant1.id, name: "Retail Revenue", glCode: "4300", description: "Product sales" });
+      const rev4 = await storage.createRevenueCategory({ tenantId: tenant1.id, name: "Training Revenue", glCode: "4400", description: "Personal training sessions" });
+
+      // Create sample offerings with published versions
+      const offering1 = await storage.createOffering({
+        tenantId: tenant1.id,
+        name: "Yoga Flow",
+        description: "Relaxing 60-minute yoga class",
+        type: "class",
+        status: "draft",
+      });
+      const version1 = await storage.createOfferingVersion({
+        offeringId: offering1.id,
+        versionNumber: 1,
+        name: "Yoga Flow",
+        description: "Relaxing 60-minute yoga class",
+        type: "class",
+        price: "25.00",
+        categoryId: cat1.id,
+        taxCategoryId: tax2.id,
+        revenueCategoryId: rev1.id,
+        channelsEnabled: ["web", "pos", "admin"],
+        locationIds: [loc1.id, loc2.id],
+        isImmutable: true,
+        publishedAt: new Date(),
+        publishedBy: "seed",
+        publishReason: "Initial publish",
+      });
+      await storage.updateOffering(offering1.id, { status: "published", currentVersionId: version1.id });
+
+      const offering2 = await storage.createOffering({
+        tenantId: tenant1.id,
+        name: "HIIT Blast",
+        description: "High-intensity interval training",
+        type: "class",
+        status: "draft",
+      });
+      const version2 = await storage.createOfferingVersion({
+        offeringId: offering2.id,
+        versionNumber: 1,
+        name: "HIIT Blast",
+        description: "High-intensity interval training",
+        type: "class",
+        price: "30.00",
+        categoryId: cat1.id,
+        taxCategoryId: tax2.id,
+        revenueCategoryId: rev1.id,
+        channelsEnabled: ["web", "pos", "admin"],
+        locationIds: [loc1.id],
+        isImmutable: true,
+        publishedAt: new Date(),
+        publishedBy: "seed",
+        publishReason: "Initial publish",
+      });
+      await storage.updateOffering(offering2.id, { status: "published", currentVersionId: version2.id });
+
+      const offering3 = await storage.createOffering({
+        tenantId: tenant1.id,
+        name: "Personal Training Session",
+        description: "One-on-one training with certified trainer",
+        type: "appointment",
+        status: "draft",
+      });
+      const version3 = await storage.createOfferingVersion({
+        offeringId: offering3.id,
+        versionNumber: 1,
+        name: "Personal Training Session",
+        description: "One-on-one training with certified trainer",
+        type: "appointment",
+        price: "75.00",
+        categoryId: cat2.id,
+        taxCategoryId: tax2.id,
+        revenueCategoryId: rev4.id,
+        channelsEnabled: ["pos", "admin"],
+        locationIds: [loc1.id, loc2.id],
+        isImmutable: true,
+        publishedAt: new Date(),
+        publishedBy: "seed",
+        publishReason: "Initial publish",
+      });
+      await storage.updateOffering(offering3.id, { status: "published", currentVersionId: version3.id });
+
+      const offering4 = await storage.createOffering({
+        tenantId: tenant1.id,
+        name: "Monthly Unlimited",
+        description: "Unlimited access to all classes",
+        type: "membership",
+        status: "draft",
+      });
+      const version4 = await storage.createOfferingVersion({
+        offeringId: offering4.id,
+        versionNumber: 1,
+        name: "Monthly Unlimited",
+        description: "Unlimited access to all classes",
+        type: "membership",
+        price: "149.00",
+        categoryId: cat3.id,
+        taxCategoryId: tax3.id,
+        revenueCategoryId: rev2.id,
+        channelsEnabled: ["web", "pos", "admin"],
+        locationIds: [loc1.id, loc2.id],
+        isImmutable: true,
+        publishedAt: new Date(),
+        publishedBy: "seed",
+        publishReason: "Initial publish",
+      });
+      await storage.updateOffering(offering4.id, { status: "published", currentVersionId: version4.id });
+
+      const offering5 = await storage.createOffering({
+        tenantId: tenant1.id,
+        name: "10-Class Pack",
+        description: "Package of 10 drop-in classes",
+        type: "package",
+        status: "draft",
+      });
+      const version5 = await storage.createOfferingVersion({
+        offeringId: offering5.id,
+        versionNumber: 1,
+        name: "10-Class Pack",
+        description: "Package of 10 drop-in classes",
+        type: "package",
+        price: "200.00",
+        categoryId: cat1.id,
+        taxCategoryId: tax2.id,
+        revenueCategoryId: rev1.id,
+        channelsEnabled: ["web", "pos", "admin"],
+        locationIds: [loc1.id, loc2.id],
+        isImmutable: true,
+        publishedAt: new Date(),
+        publishedBy: "seed",
+        publishReason: "Initial publish",
+      });
+      await storage.updateOffering(offering5.id, { status: "published", currentVersionId: version5.id });
+
+      // Draft offering (not published)
+      const offering6 = await storage.createOffering({
+        tenantId: tenant1.id,
+        name: "Spin Class",
+        description: "Indoor cycling class",
+        type: "class",
+        status: "draft",
+      });
+      await storage.createOfferingVersion({
+        offeringId: offering6.id,
+        versionNumber: 1,
+        name: "Spin Class",
+        description: "Indoor cycling class",
+        type: "class",
+        price: "28.00",
+        channelsEnabled: ["web", "pos"],
+        locationIds: [],
+      });
+
+      res.json({ 
+        message: "Seed data created successfully",
+        tenants: [tenant1, tenant2],
+        locations: [loc1, loc2, loc3],
+      });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to seed data" });
+    }
+  });
 
   return httpServer;
 }

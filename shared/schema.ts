@@ -1,18 +1,373 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+import { sql, relations } from "drizzle-orm";
+import { pgTable, text, varchar, integer, boolean, timestamp, jsonb, decimal } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
+// ============================================================================
+// ORGANIZATION HIERARCHY (BR-0002: Finance-safe hierarchy)
+// ============================================================================
+
+export const tenants = pgTable("tenants", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const businessEntities = pgTable("business_entities", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  legalName: text("legal_name"),
+  taxId: text("tax_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const locations = pgTable("locations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  businessEntityId: varchar("business_entity_id").notNull().references(() => businessEntities.id),
+  name: text("name").notNull(),
+  timezone: text("timezone").notNull().default("America/New_York"),
+  address: text("address"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
+// USERS & RBAC (BR-0006, BR-0007)
+// ============================================================================
+
+export const userRoleEnum = ["company_admin", "location_manager", "finance_admin", "front_desk", "auditor"] as const;
+
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  email: text("email").notNull(),
+  name: text("name").notNull(),
+  role: text("role").notNull().default("front_desk"),
+  scopeType: text("scope_type").notNull().default("location"),
+  scopeId: varchar("scope_id"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+// ============================================================================
+// DIMENSIONS / STEWARDSHIP (BR-0004: Publish governance)
+// ============================================================================
+
+export const categories = pgTable("categories", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  description: text("description"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+export const taxCategories = pgTable("tax_categories", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  rate: decimal("rate", { precision: 5, scale: 4 }).notNull().default("0"),
+  description: text("description"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const revenueCategories = pgTable("revenue_categories", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  glCode: text("gl_code"),
+  description: text("description"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
+// UNIFIED OFFERING MODEL (BR-0003, BR-0004, BR-0005)
+// ============================================================================
+
+export const offeringTypeEnum = ["membership", "class", "appointment", "rental", "retail", "gift_card", "package"] as const;
+export const offeringStatusEnum = ["draft", "published", "retired"] as const;
+export const channelEnum = ["web", "pos", "admin"] as const;
+
+export const offerings = pgTable("offerings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  description: text("description"),
+  type: text("type").notNull(),
+  status: text("status").notNull().default("draft"),
+  currentVersionId: varchar("current_version_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const offeringVersions = pgTable("offering_versions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  offeringId: varchar("offering_id").notNull().references(() => offerings.id),
+  versionNumber: integer("version_number").notNull().default(1),
+  name: text("name").notNull(),
+  description: text("description"),
+  type: text("type").notNull(),
+  price: decimal("price", { precision: 10, scale: 2 }).notNull().default("0"),
+  categoryId: varchar("category_id").references(() => categories.id),
+  taxCategoryId: varchar("tax_category_id").references(() => taxCategories.id),
+  revenueCategoryId: varchar("revenue_category_id").references(() => revenueCategories.id),
+  channelsEnabled: text("channels_enabled").array().notNull().default(sql`ARRAY['web', 'pos', 'admin']`),
+  locationIds: text("location_ids").array().notNull().default(sql`ARRAY[]::text[]`),
+  moduleConfig: jsonb("module_config").default({}),
+  publishedAt: timestamp("published_at"),
+  publishedBy: varchar("published_by"),
+  publishReason: text("publish_reason"),
+  isImmutable: boolean("is_immutable").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
+// AUDIT LOG (BR-0010: Append-only audit)
+// ============================================================================
+
+export const auditEvents = pgTable("audit_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  eventType: text("event_type").notNull(),
+  entityType: text("entity_type").notNull(),
+  entityId: varchar("entity_id").notNull(),
+  actorId: varchar("actor_id"),
+  actorEmail: text("actor_email"),
+  scopeType: text("scope_type"),
+  scopeId: varchar("scope_id"),
+  beforeSnapshot: jsonb("before_snapshot"),
+  afterSnapshot: jsonb("after_snapshot"),
+  metadata: jsonb("metadata").default({}),
+  reason: text("reason"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
+// UCE: CHARGES (Quote/Commit/Adjust/Refund)
+// ============================================================================
+
+export const chargeStatusEnum = ["quoted", "committed", "paid", "partial", "unpaid", "refunded"] as const;
+
+export const charges = pgTable("charges", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  businessEntityId: varchar("business_entity_id").notNull().references(() => businessEntities.id),
+  locationId: varchar("location_id").notNull().references(() => locations.id),
+  customerId: varchar("customer_id"),
+  customerName: text("customer_name"),
+  customerEmail: text("customer_email"),
+  status: text("status").notNull().default("quoted"),
+  channel: text("channel").notNull().default("pos"),
+  subtotal: decimal("subtotal", { precision: 10, scale: 2 }).notNull().default("0"),
+  taxTotal: decimal("tax_total", { precision: 10, scale: 2 }).notNull().default("0"),
+  total: decimal("total", { precision: 10, scale: 2 }).notNull().default("0"),
+  paidAmount: decimal("paid_amount", { precision: 10, scale: 2 }).notNull().default("0"),
+  paymentMethod: text("payment_method"),
+  isPayLater: boolean("is_pay_later").default(false).notNull(),
+  isComp: boolean("is_comp").default(false).notNull(),
+  compReason: text("comp_reason"),
+  idempotencyKey: varchar("idempotency_key").unique(),
+  committedAt: timestamp("committed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const chargeLineItems = pgTable("charge_line_items", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  chargeId: varchar("charge_id").notNull().references(() => charges.id),
+  offeringVersionId: varchar("offering_version_id").notNull().references(() => offeringVersions.id),
+  offeringName: text("offering_name").notNull(),
+  quantity: integer("quantity").notNull().default(1),
+  unitPrice: decimal("unit_price", { precision: 10, scale: 2 }).notNull(),
+  subtotal: decimal("subtotal", { precision: 10, scale: 2 }).notNull(),
+  taxRate: decimal("tax_rate", { precision: 5, scale: 4 }).notNull().default("0"),
+  taxAmount: decimal("tax_amount", { precision: 10, scale: 2 }).notNull().default("0"),
+  total: decimal("total", { precision: 10, scale: 2 }).notNull(),
+  categoryId: varchar("category_id"),
+  taxCategoryId: varchar("tax_category_id"),
+  revenueCategoryId: varchar("revenue_category_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const adjustments = pgTable("adjustments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  chargeId: varchar("charge_id").notNull().references(() => charges.id),
+  lineItemId: varchar("line_item_id").references(() => chargeLineItems.id),
+  type: text("type").notNull(),
+  amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
+  reason: text("reason").notNull(),
+  actorId: varchar("actor_id"),
+  actorEmail: text("actor_email"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const refunds = pgTable("refunds", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  chargeId: varchar("charge_id").notNull().references(() => charges.id),
+  lineItemId: varchar("line_item_id").references(() => chargeLineItems.id),
+  amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
+  reason: text("reason").notNull(),
+  actorId: varchar("actor_id"),
+  actorEmail: text("actor_email"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
+// BOOKINGS (Minimal for demo - references OfferingVersion)
+// ============================================================================
+
+export const bookings = pgTable("bookings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  locationId: varchar("location_id").notNull().references(() => locations.id),
+  offeringVersionId: varchar("offering_version_id").notNull().references(() => offeringVersions.id),
+  chargeId: varchar("charge_id").references(() => charges.id),
+  customerName: text("customer_name").notNull(),
+  customerEmail: text("customer_email"),
+  scheduledAt: timestamp("scheduled_at").notNull(),
+  status: text("status").notNull().default("confirmed"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
+// RELATIONS
+// ============================================================================
+
+export const tenantsRelations = relations(tenants, ({ many }) => ({
+  businessEntities: many(businessEntities),
+  locations: many(locations),
+  users: many(users),
+  categories: many(categories),
+  taxCategories: many(taxCategories),
+  revenueCategories: many(revenueCategories),
+  offerings: many(offerings),
+  auditEvents: many(auditEvents),
+  charges: many(charges),
+  bookings: many(bookings),
+}));
+
+export const businessEntitiesRelations = relations(businessEntities, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [businessEntities.tenantId], references: [tenants.id] }),
+  locations: many(locations),
+  charges: many(charges),
+}));
+
+export const locationsRelations = relations(locations, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [locations.tenantId], references: [tenants.id] }),
+  businessEntity: one(businessEntities, { fields: [locations.businessEntityId], references: [businessEntities.id] }),
+  charges: many(charges),
+  bookings: many(bookings),
+}));
+
+export const usersRelations = relations(users, ({ one }) => ({
+  tenant: one(tenants, { fields: [users.tenantId], references: [tenants.id] }),
+}));
+
+export const offeringsRelations = relations(offerings, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [offerings.tenantId], references: [tenants.id] }),
+  versions: many(offeringVersions),
+}));
+
+export const offeringVersionsRelations = relations(offeringVersions, ({ one }) => ({
+  offering: one(offerings, { fields: [offeringVersions.offeringId], references: [offerings.id] }),
+  category: one(categories, { fields: [offeringVersions.categoryId], references: [categories.id] }),
+  taxCategory: one(taxCategories, { fields: [offeringVersions.taxCategoryId], references: [taxCategories.id] }),
+  revenueCategory: one(revenueCategories, { fields: [offeringVersions.revenueCategoryId], references: [revenueCategories.id] }),
+}));
+
+export const chargesRelations = relations(charges, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [charges.tenantId], references: [tenants.id] }),
+  businessEntity: one(businessEntities, { fields: [charges.businessEntityId], references: [businessEntities.id] }),
+  location: one(locations, { fields: [charges.locationId], references: [locations.id] }),
+  lineItems: many(chargeLineItems),
+  adjustments: many(adjustments),
+  refunds: many(refunds),
+}));
+
+export const chargeLineItemsRelations = relations(chargeLineItems, ({ one }) => ({
+  charge: one(charges, { fields: [chargeLineItems.chargeId], references: [charges.id] }),
+  offeringVersion: one(offeringVersions, { fields: [chargeLineItems.offeringVersionId], references: [offeringVersions.id] }),
+}));
+
+export const adjustmentsRelations = relations(adjustments, ({ one }) => ({
+  charge: one(charges, { fields: [adjustments.chargeId], references: [charges.id] }),
+  lineItem: one(chargeLineItems, { fields: [adjustments.lineItemId], references: [chargeLineItems.id] }),
+}));
+
+export const refundsRelations = relations(refunds, ({ one }) => ({
+  charge: one(charges, { fields: [refunds.chargeId], references: [charges.id] }),
+  lineItem: one(chargeLineItems, { fields: [refunds.lineItemId], references: [chargeLineItems.id] }),
+}));
+
+export const bookingsRelations = relations(bookings, ({ one }) => ({
+  tenant: one(tenants, { fields: [bookings.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [bookings.locationId], references: [locations.id] }),
+  offeringVersion: one(offeringVersions, { fields: [bookings.offeringVersionId], references: [offeringVersions.id] }),
+  charge: one(charges, { fields: [bookings.chargeId], references: [charges.id] }),
+}));
+
+// ============================================================================
+// INSERT SCHEMAS & TYPES
+// ============================================================================
+
+export const insertTenantSchema = createInsertSchema(tenants).omit({ id: true, createdAt: true });
+export const insertBusinessEntitySchema = createInsertSchema(businessEntities).omit({ id: true, createdAt: true });
+export const insertLocationSchema = createInsertSchema(locations).omit({ id: true, createdAt: true });
+export const insertUserSchema = createInsertSchema(users).omit({ id: true, createdAt: true });
+export const insertCategorySchema = createInsertSchema(categories).omit({ id: true, createdAt: true });
+export const insertTaxCategorySchema = createInsertSchema(taxCategories).omit({ id: true, createdAt: true });
+export const insertRevenueCategorySchema = createInsertSchema(revenueCategories).omit({ id: true, createdAt: true });
+export const insertOfferingSchema = createInsertSchema(offerings).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertOfferingVersionSchema = createInsertSchema(offeringVersions).omit({ id: true, createdAt: true });
+export const insertAuditEventSchema = createInsertSchema(auditEvents).omit({ id: true, createdAt: true });
+export const insertChargeSchema = createInsertSchema(charges).omit({ id: true, createdAt: true });
+export const insertChargeLineItemSchema = createInsertSchema(chargeLineItems).omit({ id: true, createdAt: true });
+export const insertAdjustmentSchema = createInsertSchema(adjustments).omit({ id: true, createdAt: true });
+export const insertRefundSchema = createInsertSchema(refunds).omit({ id: true, createdAt: true });
+export const insertBookingSchema = createInsertSchema(bookings).omit({ id: true, createdAt: true });
+
+export type InsertTenant = z.infer<typeof insertTenantSchema>;
+export type InsertBusinessEntity = z.infer<typeof insertBusinessEntitySchema>;
+export type InsertLocation = z.infer<typeof insertLocationSchema>;
 export type InsertUser = z.infer<typeof insertUserSchema>;
+export type InsertCategory = z.infer<typeof insertCategorySchema>;
+export type InsertTaxCategory = z.infer<typeof insertTaxCategorySchema>;
+export type InsertRevenueCategory = z.infer<typeof insertRevenueCategorySchema>;
+export type InsertOffering = z.infer<typeof insertOfferingSchema>;
+export type InsertOfferingVersion = z.infer<typeof insertOfferingVersionSchema>;
+export type InsertAuditEvent = z.infer<typeof insertAuditEventSchema>;
+export type InsertCharge = z.infer<typeof insertChargeSchema>;
+export type InsertChargeLineItem = z.infer<typeof insertChargeLineItemSchema>;
+export type InsertAdjustment = z.infer<typeof insertAdjustmentSchema>;
+export type InsertRefund = z.infer<typeof insertRefundSchema>;
+export type InsertBooking = z.infer<typeof insertBookingSchema>;
+
+export type Tenant = typeof tenants.$inferSelect;
+export type BusinessEntity = typeof businessEntities.$inferSelect;
+export type Location = typeof locations.$inferSelect;
 export type User = typeof users.$inferSelect;
+export type Category = typeof categories.$inferSelect;
+export type TaxCategory = typeof taxCategories.$inferSelect;
+export type RevenueCategory = typeof revenueCategories.$inferSelect;
+export type Offering = typeof offerings.$inferSelect;
+export type OfferingVersion = typeof offeringVersions.$inferSelect;
+export type AuditEvent = typeof auditEvents.$inferSelect;
+export type Charge = typeof charges.$inferSelect;
+export type ChargeLineItem = typeof chargeLineItems.$inferSelect;
+export type Adjustment = typeof adjustments.$inferSelect;
+export type Refund = typeof refunds.$inferSelect;
+export type Booking = typeof bookings.$inferSelect;
+
+// Validation schemas for publish gating
+export const publishValidationSchema = z.object({
+  categoryId: z.string().min(1, "Category is required"),
+  taxCategoryId: z.string().min(1, "Tax category is required"),
+  revenueCategoryId: z.string().min(1, "Revenue category is required"),
+  locationIds: z.array(z.string()).min(1, "At least one location is required"),
+  channelsEnabled: z.array(z.string()).min(1, "At least one channel is required"),
+  price: z.string().refine(val => parseFloat(val) >= 0, "Price must be non-negative"),
+});
