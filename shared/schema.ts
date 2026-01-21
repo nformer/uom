@@ -415,6 +415,216 @@ export const delegations = pgTable("delegations", {
 });
 
 // ============================================================================
+// EPIC D: LESSONS + CLASSES EXCELLENCE
+// ============================================================================
+
+// Class Schedules - Recurring schedule patterns (FRD-D-REQ-001)
+export const scheduleRecurrenceEnum = ["once", "daily", "weekly", "monthly"] as const;
+
+export const classSchedules = pgTable("class_schedules", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  locationId: varchar("location_id").notNull().references(() => locations.id),
+  offeringVersionId: varchar("offering_version_id").notNull().references(() => offeringVersions.id),
+  instructorId: varchar("instructor_id").references(() => users.id),
+  name: text("name").notNull(),
+  description: text("description"),
+  recurrenceType: text("recurrence_type").notNull().default("weekly"),
+  daysOfWeek: integer("days_of_week").array(),
+  startTime: text("start_time").notNull(),
+  durationMinutes: integer("duration_minutes").notNull().default(60),
+  capacity: integer("capacity").notNull().default(20),
+  roomResource: text("room_resource"),
+  startDate: timestamp("start_date").notNull(),
+  endDate: timestamp("end_date"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Session Instances - Materialized class occurrences (FRD-D-REQ-001)
+export const sessionInstanceStatusEnum = ["scheduled", "in_progress", "completed", "cancelled"] as const;
+
+export const sessionInstances = pgTable("session_instances", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  scheduleId: varchar("schedule_id").notNull().references(() => classSchedules.id),
+  locationId: varchar("location_id").notNull().references(() => locations.id),
+  offeringVersionId: varchar("offering_version_id").notNull().references(() => offeringVersions.id),
+  instructorId: varchar("instructor_id").references(() => users.id),
+  substituteInstructorId: varchar("substitute_instructor_id").references(() => users.id),
+  scheduledAt: timestamp("scheduled_at").notNull(),
+  endAt: timestamp("end_at").notNull(),
+  capacity: integer("capacity").notNull(),
+  bookedCount: integer("booked_count").notNull().default(0),
+  checkedInCount: integer("checked_in_count").notNull().default(0),
+  noShowCount: integer("no_show_count").notNull().default(0),
+  status: text("status").notNull().default("scheduled"),
+  roomResource: text("room_resource"),
+  notes: text("notes"),
+  cancelledAt: timestamp("cancelled_at"),
+  cancelReason: text("cancel_reason"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Attendance Records - Check-in/no-show tracking (ED-REQ-004)
+export const attendanceStatusEnum = ["booked", "checked_in", "no_show", "cancelled", "late_cancel"] as const;
+
+export const attendanceRecords = pgTable("attendance_records", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  sessionInstanceId: varchar("session_instance_id").notNull().references(() => sessionInstances.id),
+  bookingId: varchar("booking_id").notNull().references(() => bookings.id),
+  customerId: varchar("customer_id"),
+  customerName: text("customer_name").notNull(),
+  customerEmail: text("customer_email"),
+  status: text("status").notNull().default("booked"),
+  checkedInAt: timestamp("checked_in_at"),
+  checkedInBy: varchar("checked_in_by"),
+  markedNoShowAt: timestamp("marked_no_show_at"),
+  markedNoShowBy: varchar("marked_no_show_by"),
+  policyOutcomeId: varchar("policy_outcome_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Staff Availability - Working hours and time-off (ED-REQ-007)
+export const availabilityTypeEnum = ["working_hours", "time_off", "buffer"] as const;
+
+export const staffAvailability = pgTable("staff_availability", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  locationId: varchar("location_id").references(() => locations.id),
+  availabilityType: text("availability_type").notNull().default("working_hours"),
+  dayOfWeek: integer("day_of_week"),
+  startTime: text("start_time"),
+  endTime: text("end_time"),
+  specificDate: timestamp("specific_date"),
+  isRecurring: boolean("is_recurring").notNull().default(true),
+  notes: text("notes"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Waitlist Entries - Notify-only waitlist (ED-REQ-005)
+export const waitlistStatusEnum = ["waiting", "notified", "converted", "expired", "removed"] as const;
+
+export const waitlistEntries = pgTable("waitlist_entries", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  sessionInstanceId: varchar("session_instance_id").notNull().references(() => sessionInstances.id),
+  customerId: varchar("customer_id"),
+  customerName: text("customer_name").notNull(),
+  customerEmail: text("customer_email"),
+  position: integer("position").notNull(),
+  status: text("status").notNull().default("waiting"),
+  joinedAt: timestamp("joined_at").defaultNow().notNull(),
+  notifiedAt: timestamp("notified_at"),
+  convertedAt: timestamp("converted_at"),
+  convertedBookingId: varchar("converted_booking_id").references(() => bookings.id),
+  expiresAt: timestamp("expires_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Policy Packs - Policy definitions (FRD-D-REQ-003)
+export const policyPacks = pgTable("policy_packs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  description: text("description"),
+  isDefault: boolean("is_default").default(false).notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Policy Rules - Individual rules within packs (FRD-D-REQ-003)
+export const policyRuleTypeEnum = ["late_cancel", "no_show", "credit", "makeup", "prerequisite"] as const;
+export const policyOutcomeTypeEnum = ["fee", "credit_deduct", "credit_grant", "makeup_grant", "block", "warn", "none"] as const;
+
+export const policyRules = pgTable("policy_rules", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  policyPackId: varchar("policy_pack_id").notNull().references(() => policyPacks.id),
+  ruleType: text("rule_type").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  conditionHoursBeforeStart: integer("condition_hours_before_start"),
+  outcomeType: text("outcome_type").notNull(),
+  outcomeAmount: decimal("outcome_amount", { precision: 10, scale: 2 }),
+  outcomePercentage: decimal("outcome_percentage", { precision: 5, scale: 2 }),
+  outcomeCredits: integer("outcome_credits"),
+  messageTemplate: text("message_template"),
+  priority: integer("priority").notNull().default(0),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Policy Attachments - Scope-based policy binding (FRD-D-REQ-003)
+export const policyScopeTypeEnum = ["org", "location", "offering_template", "offering"] as const;
+
+export const policyAttachments = pgTable("policy_attachments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  policyPackId: varchar("policy_pack_id").notNull().references(() => policyPacks.id),
+  scopeType: text("scope_type").notNull(),
+  scopeId: varchar("scope_id"),
+  priority: integer("priority").notNull().default(0),
+  effectiveFrom: timestamp("effective_from").defaultNow().notNull(),
+  effectiveUntil: timestamp("effective_until"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Policy Outcomes - Applied policy results (FRD-D-REQ-004)
+export const policyOutcomes = pgTable("policy_outcomes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  bookingId: varchar("booking_id").references(() => bookings.id),
+  attendanceRecordId: varchar("attendance_record_id"),
+  policyRuleId: varchar("policy_rule_id").notNull().references(() => policyRules.id),
+  policyPackId: varchar("policy_pack_id").notNull().references(() => policyPacks.id),
+  triggeredEvent: text("triggered_event").notNull(),
+  outcomeType: text("outcome_type").notNull(),
+  outcomeAmount: decimal("outcome_amount", { precision: 10, scale: 2 }),
+  outcomeCredits: integer("outcome_credits"),
+  chargeId: varchar("charge_id").references(() => charges.id),
+  adjustmentId: varchar("adjustment_id").references(() => adjustments.id),
+  refundId: varchar("refund_id").references(() => refunds.id),
+  message: text("message"),
+  isWaived: boolean("is_waived").default(false).notNull(),
+  waivedBy: varchar("waived_by"),
+  waivedReason: text("waived_reason"),
+  appliedAt: timestamp("applied_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Policy Exceptions - Override records with approval (FRD-D-REQ-005)
+export const exceptionStatusEnum = ["pending", "approved", "denied", "applied"] as const;
+
+export const policyExceptions = pgTable("policy_exceptions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  bookingId: varchar("booking_id").references(() => bookings.id),
+  policyOutcomeId: varchar("policy_outcome_id").references(() => policyOutcomes.id),
+  exceptionType: text("exception_type").notNull(),
+  reasonCode: text("reason_code").notNull(),
+  reasonDescription: text("reason_description"),
+  status: text("status").notNull().default("pending"),
+  requestedBy: varchar("requested_by").notNull(),
+  requestedAt: timestamp("requested_at").defaultNow().notNull(),
+  approvedBy: varchar("approved_by"),
+  approvedAt: timestamp("approved_at"),
+  deniedBy: varchar("denied_by"),
+  deniedAt: timestamp("denied_at"),
+  denialReason: text("denial_reason"),
+  adjustmentId: varchar("adjustment_id").references(() => adjustments.id),
+  refundId: varchar("refund_id").references(() => refunds.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================================================
 // RELATIONS
 // ============================================================================
 
@@ -435,6 +645,9 @@ export const tenantsRelations = relations(tenants, ({ many }) => ({
   consentEntries: many(consentEntries),
   notificationEvents: many(notificationEvents),
   delegations: many(delegations),
+  classSchedules: many(classSchedules),
+  sessionInstances: many(sessionInstances),
+  policyPacks: many(policyPacks),
 }));
 
 export const businessEntitiesRelations = relations(businessEntities, ({ one, many }) => ({
@@ -546,6 +759,75 @@ export const delegationsRelations = relations(delegations, ({ one }) => ({
   tenant: one(tenants, { fields: [delegations.tenantId], references: [tenants.id] }),
 }));
 
+// Epic D Relations
+export const classSchedulesRelations = relations(classSchedules, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [classSchedules.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [classSchedules.locationId], references: [locations.id] }),
+  offeringVersion: one(offeringVersions, { fields: [classSchedules.offeringVersionId], references: [offeringVersions.id] }),
+  instructor: one(users, { fields: [classSchedules.instructorId], references: [users.id] }),
+  sessionInstances: many(sessionInstances),
+}));
+
+export const sessionInstancesRelations = relations(sessionInstances, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [sessionInstances.tenantId], references: [tenants.id] }),
+  schedule: one(classSchedules, { fields: [sessionInstances.scheduleId], references: [classSchedules.id] }),
+  location: one(locations, { fields: [sessionInstances.locationId], references: [locations.id] }),
+  offeringVersion: one(offeringVersions, { fields: [sessionInstances.offeringVersionId], references: [offeringVersions.id] }),
+  attendanceRecords: many(attendanceRecords),
+  waitlistEntries: many(waitlistEntries),
+}));
+
+export const attendanceRecordsRelations = relations(attendanceRecords, ({ one }) => ({
+  tenant: one(tenants, { fields: [attendanceRecords.tenantId], references: [tenants.id] }),
+  sessionInstance: one(sessionInstances, { fields: [attendanceRecords.sessionInstanceId], references: [sessionInstances.id] }),
+  booking: one(bookings, { fields: [attendanceRecords.bookingId], references: [bookings.id] }),
+}));
+
+export const staffAvailabilityRelations = relations(staffAvailability, ({ one }) => ({
+  tenant: one(tenants, { fields: [staffAvailability.tenantId], references: [tenants.id] }),
+  user: one(users, { fields: [staffAvailability.userId], references: [users.id] }),
+  location: one(locations, { fields: [staffAvailability.locationId], references: [locations.id] }),
+}));
+
+export const waitlistEntriesRelations = relations(waitlistEntries, ({ one }) => ({
+  tenant: one(tenants, { fields: [waitlistEntries.tenantId], references: [tenants.id] }),
+  sessionInstance: one(sessionInstances, { fields: [waitlistEntries.sessionInstanceId], references: [sessionInstances.id] }),
+  convertedBooking: one(bookings, { fields: [waitlistEntries.convertedBookingId], references: [bookings.id] }),
+}));
+
+export const policyPacksRelations = relations(policyPacks, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [policyPacks.tenantId], references: [tenants.id] }),
+  rules: many(policyRules),
+  attachments: many(policyAttachments),
+}));
+
+export const policyRulesRelations = relations(policyRules, ({ one }) => ({
+  policyPack: one(policyPacks, { fields: [policyRules.policyPackId], references: [policyPacks.id] }),
+}));
+
+export const policyAttachmentsRelations = relations(policyAttachments, ({ one }) => ({
+  tenant: one(tenants, { fields: [policyAttachments.tenantId], references: [tenants.id] }),
+  policyPack: one(policyPacks, { fields: [policyAttachments.policyPackId], references: [policyPacks.id] }),
+}));
+
+export const policyOutcomesRelations = relations(policyOutcomes, ({ one }) => ({
+  tenant: one(tenants, { fields: [policyOutcomes.tenantId], references: [tenants.id] }),
+  booking: one(bookings, { fields: [policyOutcomes.bookingId], references: [bookings.id] }),
+  policyRule: one(policyRules, { fields: [policyOutcomes.policyRuleId], references: [policyRules.id] }),
+  policyPack: one(policyPacks, { fields: [policyOutcomes.policyPackId], references: [policyPacks.id] }),
+  charge: one(charges, { fields: [policyOutcomes.chargeId], references: [charges.id] }),
+  adjustment: one(adjustments, { fields: [policyOutcomes.adjustmentId], references: [adjustments.id] }),
+  refund: one(refunds, { fields: [policyOutcomes.refundId], references: [refunds.id] }),
+}));
+
+export const policyExceptionsRelations = relations(policyExceptions, ({ one }) => ({
+  tenant: one(tenants, { fields: [policyExceptions.tenantId], references: [tenants.id] }),
+  booking: one(bookings, { fields: [policyExceptions.bookingId], references: [bookings.id] }),
+  policyOutcome: one(policyOutcomes, { fields: [policyExceptions.policyOutcomeId], references: [policyOutcomes.id] }),
+  adjustment: one(adjustments, { fields: [policyExceptions.adjustmentId], references: [adjustments.id] }),
+  refund: one(refunds, { fields: [policyExceptions.refundId], references: [refunds.id] }),
+}));
+
 // ============================================================================
 // INSERT SCHEMAS & TYPES
 // ============================================================================
@@ -577,6 +859,18 @@ export const insertConsentEntrySchema = createInsertSchema(consentEntries).omit(
 export const insertNotificationEventSchema = createInsertSchema(notificationEvents).omit({ id: true, createdAt: true });
 export const insertDelegationSchema = createInsertSchema(delegations).omit({ id: true, createdAt: true });
 
+// Epic D Insert Schemas
+export const insertClassScheduleSchema = createInsertSchema(classSchedules).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertSessionInstanceSchema = createInsertSchema(sessionInstances).omit({ id: true, createdAt: true });
+export const insertAttendanceRecordSchema = createInsertSchema(attendanceRecords).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertStaffAvailabilitySchema = createInsertSchema(staffAvailability).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertWaitlistEntrySchema = createInsertSchema(waitlistEntries).omit({ id: true, createdAt: true });
+export const insertPolicyPackSchema = createInsertSchema(policyPacks).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertPolicyRuleSchema = createInsertSchema(policyRules).omit({ id: true, createdAt: true });
+export const insertPolicyAttachmentSchema = createInsertSchema(policyAttachments).omit({ id: true, createdAt: true });
+export const insertPolicyOutcomeSchema = createInsertSchema(policyOutcomes).omit({ id: true, createdAt: true });
+export const insertPolicyExceptionSchema = createInsertSchema(policyExceptions).omit({ id: true, createdAt: true });
+
 export type InsertTenant = z.infer<typeof insertTenantSchema>;
 export type InsertBusinessEntity = z.infer<typeof insertBusinessEntitySchema>;
 export type InsertLocation = z.infer<typeof insertLocationSchema>;
@@ -604,6 +898,18 @@ export type InsertConsentEntry = z.infer<typeof insertConsentEntrySchema>;
 export type InsertNotificationEvent = z.infer<typeof insertNotificationEventSchema>;
 export type InsertDelegation = z.infer<typeof insertDelegationSchema>;
 
+// Epic D Insert Types
+export type InsertClassSchedule = z.infer<typeof insertClassScheduleSchema>;
+export type InsertSessionInstance = z.infer<typeof insertSessionInstanceSchema>;
+export type InsertAttendanceRecord = z.infer<typeof insertAttendanceRecordSchema>;
+export type InsertStaffAvailability = z.infer<typeof insertStaffAvailabilitySchema>;
+export type InsertWaitlistEntry = z.infer<typeof insertWaitlistEntrySchema>;
+export type InsertPolicyPack = z.infer<typeof insertPolicyPackSchema>;
+export type InsertPolicyRule = z.infer<typeof insertPolicyRuleSchema>;
+export type InsertPolicyAttachment = z.infer<typeof insertPolicyAttachmentSchema>;
+export type InsertPolicyOutcome = z.infer<typeof insertPolicyOutcomeSchema>;
+export type InsertPolicyException = z.infer<typeof insertPolicyExceptionSchema>;
+
 export type Tenant = typeof tenants.$inferSelect;
 export type BusinessEntity = typeof businessEntities.$inferSelect;
 export type Location = typeof locations.$inferSelect;
@@ -630,6 +936,18 @@ export type LeadTask = typeof leadTasks.$inferSelect;
 export type ConsentEntry = typeof consentEntries.$inferSelect;
 export type NotificationEvent = typeof notificationEvents.$inferSelect;
 export type Delegation = typeof delegations.$inferSelect;
+
+// Epic D Select Types
+export type ClassSchedule = typeof classSchedules.$inferSelect;
+export type SessionInstance = typeof sessionInstances.$inferSelect;
+export type AttendanceRecord = typeof attendanceRecords.$inferSelect;
+export type StaffAvailability = typeof staffAvailability.$inferSelect;
+export type WaitlistEntry = typeof waitlistEntries.$inferSelect;
+export type PolicyPack = typeof policyPacks.$inferSelect;
+export type PolicyRule = typeof policyRules.$inferSelect;
+export type PolicyAttachment = typeof policyAttachments.$inferSelect;
+export type PolicyOutcome = typeof policyOutcomes.$inferSelect;
+export type PolicyException = typeof policyExceptions.$inferSelect;
 
 // Validation schemas for publish gating
 export const publishValidationSchema = z.object({
